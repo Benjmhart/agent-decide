@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""python3 test_decide.py: the question file's checks, the keys an open AskUserQuestion gets, the hooks installer."""
+import json, os, subprocess, sys, tempfile
+os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp()
+import decide as d
+
+good = {"task": {"id": "story 0.15", "title": "macOS support"}, "context": "CI is green except one flaky test.",
+        "questions": [{"header": "0.15 AC7", "question": "How should 0.15 close?",
+                       "options": [{"label": "Merge", "recommended": True}, {"label": "Hold"}]}]}
+assert d.decide_valid(good) is None
+assert "task" in d.decide_valid(dict(good, task={"id": "1"}))
+assert "context" in d.decide_valid(dict(good, context=" "))
+assert "at least one question" in d.decide_valid(dict(good, questions=[]))
+assert "options" in d.decide_valid(dict(good, questions=[{"question": "x", "options": []}]))
+two = [{"label": "a", "recommended": True}, {"label": "b", "recommended": True}]
+assert "at most one" in d.decide_valid(dict(good, questions=[{"question": "x", "options": two}]))
+
+# decide ask: a pane is needed; a good file lands as <pane>.json with the agent filled in; a bad one exits 1 with why
+env = dict(os.environ, HERDR_PANE_ID="w2:p1")
+r = subprocess.run([sys.executable, "decide.py", "ask"], input=json.dumps(good), capture_output=True, text=True, env=env)
+f = os.path.join(os.environ["XDG_STATE_HOME"], "decide", "w2_p1.json")
+w = json.load(open(f))
+assert r.returncode == 0 and w["source"] == "ask" and w["agent"]["pane"] == "w2:p1" and w["agent"]["machine"] == d.HOST and w["id"]
+r = subprocess.run([sys.executable, "decide.py", "ask"], input='{"task": {}}', capture_output=True, text=True, env=env)
+assert r.returncode == 1 and "task needs" in r.stderr
+env.pop("HERDR_PANE_ID")
+assert subprocess.run([sys.executable, "decide.py", "ask"], input=json.dumps(good), capture_output=True, text=True, env=env).returncode == 1
+
+# the AskUserQuestion hook: pre writes the selector's questions ((Recommended) read off the label), post removes them
+env["HERDR_PANE_ID"] = "w3:p2"
+ti = {"tool_input": {"questions": [{"header": "Ship", "question": "Ship it?", "multiSelect": False,
+                                    "options": [{"label": "Yes (Recommended)", "description": "green"}, {"label": "No"}]}]}}
+subprocess.run([sys.executable, "decide.py", "pre"], input=json.dumps(ti), text=True, env=env, check=True)
+s = json.load(open(os.path.join(os.environ["XDG_STATE_HOME"], "decide", "w3_p2.json")))
+assert s["source"] == "selector" and s["questions"][0]["options"][0] == {"label": "Yes", "description": "green", "recommended": True}
+subprocess.run([sys.executable, "decide.py", "post"], text=True, env=env, check=True)
+assert not os.path.exists(os.path.join(os.environ["XDG_STATE_HOME"], "decide", "w3_p2.json"))
+
+# answering an open selector: a digit picks; the place after the options is "Type something."; a multi-select's digits
+# tick, Tab moves on; several questions or a multi-select end on the review page (1 submits)
+q1 = {"question": "a", "options": [{"label": "x"}, {"label": "y"}]}
+qm = {"question": "b", "multiSelect": True, "options": [{"label": "L"}, {"label": "M"}, {"label": "W"}]}
+assert d.selector_keys({"questions": [q1]}, [("pick", 2)]) == [("keys", "2")]
+assert d.selector_keys({"questions": [q1]}, [("typed", "zed")]) == [("keys", "3"), ("text", "zed"), ("keys", "enter")]
+assert d.selector_keys({"questions": [q1, qm]}, [("pick", 1), ("ticks", {3, 2})]) == \
+    [("keys", "1"), ("keys", "2"), ("keys", "3"), ("keys", "tab"), ("keys", "1")]
+assert d.answer_text({"questions": [dict(q1, header="H"), qm]}, [("pick", 2), ("ticks", set())]) == ["H: y", "b: none of them"]
+
+# the hooks installer: added once, others kept, removed cleanly
+mine = d.install_hooks({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "other"}]}]}})
+assert mine == d.install_hooks(json.loads(json.dumps(mine)))
+assert sum(len(m["hooks"]) for ev in mine["hooks"].values() for m in ev) == 5
+assert d.install_hooks(mine, remove=True) == {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "other"}]}]}}
+print("ok")

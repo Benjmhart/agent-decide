@@ -1,0 +1,568 @@
+#!/usr/bin/env python3
+"""decide: every agent's pending decision, on every machine herdr reaches, answered from one screen.
+
+  decide              the screen: each question in turn, Claude Code question-tool style; o jumps to the agent's chat
+  decide ask          an agent: its question for you, JSON on stdin (decide schema shows the format)
+  decide schema       the JSON format
+  decide hooks [remove]   Claude Code's AskUserQuestion hooks in ~/.claude/settings.json (its questions show up too)
+  decide pre|post     run by those hooks
+
+decide reads no screen and runs no model: it shows only the question files agents write (one per pane, in
+~/.local/state/decide/). Standard library only.
+"""
+import glob, json, os, shlex, socket, subprocess, sys, textwrap, time
+from concurrent.futures import ThreadPoolExecutor
+try:
+    import curses
+except ImportError:  # Windows: py -m pip install windows-curses
+    curses = None
+
+HOST = socket.gethostname().split(".")[0]
+STATE_ROOT = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+HERDR = os.environ.get("HERDR_BIN_PATH") or "herdr"
+
+
+def herdr(machine, *args, timeout=5):
+    cmd = [HERDR] + (["--machine", machine] if machine else []) + list(args)
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    if r.returncode:
+        raise RuntimeError(f"{' '.join(cmd[1:])}: {r.stderr.strip() or r.stdout.strip()}")
+    return r.stdout
+
+
+def machines():
+    """{label: (name shown, ssh target)}: this server ("") and every enabled machine herdr knows."""
+    out = {"": (HOST, None)}
+    try:
+        for ln in herdr(None, "machine", "list").splitlines():
+            f = ln.split("\t")
+            if len(f) >= 5 and f[4] == "enabled":
+                out[f[1]] = (f[1], f[2])
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        pass
+    return out
+
+
+def real(agents):
+    """herdr's agents without herdr-queues' heading entries."""
+    return [a for a in agents if not (a.get("tokens") or {}).get("queues_heading_for")]
+
+
+def boxed(machine, pane):
+    """Text typed in a Claude agent's box and not sent: herdr's agent prompt left it there (Enter was a newline)."""
+    try:
+        t = herdr(machine, "agent", "read", pane, "--source", "visible", timeout=4).splitlines()
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        return False
+    r = [i for i, ln in enumerate(t) if ln.lstrip().startswith("─")]
+    return len(r) >= 2 and any(ln.strip().removeprefix("❯").strip() for ln in t[r[-2] + 1:r[-1]])
+
+
+def submit(machine, pane, text):
+    """herdr's agent prompt types the text and Enter. Where Enter is a newline (alt+enter submits) the text is still
+    in the box a second later, and alt+enter sends it."""
+    herdr(machine, "agent", "prompt", pane, text, timeout=10)
+    for _ in range(3):
+        time.sleep(1)
+        if not boxed(machine, pane):
+            return
+        herdr(machine, "agent", "send-keys", pane, "alt+enter")
+
+
+def jump(machine, pane):
+    """To the agent's chat: herdr-queues' jump switches the herdr window to another machine as well; without it, the
+    pane is focused on its own server."""
+    if machine:
+        try:
+            if subprocess.run(["herdr-queues", "jump", machine, pane], capture_output=True, timeout=20).returncode == 0:
+                return
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    try:
+        herdr(machine, "agent", "focus", pane)
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        pass
+
+
+ARROWS = {"A": "up", "B": "down", "C": "right", "D": "left"}
+
+
+def key(scr):
+    """One key as a name or a character."""
+    c = scr.get_wch()
+    if c in (curses.KEY_UP, curses.KEY_DOWN):
+        return "up" if c == curses.KEY_UP else "down"
+    if c in ("\n", "\r", curses.KEY_ENTER):
+        return "enter"
+    if c in ("\x7f", "\b", curses.KEY_BACKSPACE):
+        return "backspace"
+    if c == "\x1b":
+        scr.nodelay(True)
+        seq = ""
+        try:
+            while len(seq) < 4:
+                n = scr.get_wch()
+                seq += n if isinstance(n, str) else ""
+                if seq[-1:].isalpha():
+                    break
+        except curses.error:
+            pass
+        finally:
+            scr.nodelay(False)
+        return ARROWS.get(seq[-1:], "esc") if seq[:1] in ("[", "O") else "esc"
+    return c
+
+
+def prompt(scr, label):
+    """A line typed at the bottom; Esc returns ""."""
+    h, w = scr.getmaxyx()
+    curses.curs_set(1)
+    s = ""
+    while True:
+        tail = (label + s)[-(w - 1):]
+        scr.move(h - 1, 0)
+        scr.clrtoeol()
+        scr.addstr(h - 1, 0, tail)
+        c = key(scr)
+        if c == "enter":
+            break
+        if c == "esc":
+            s = ""
+            break
+        if c == "backspace":
+            s = s[:-1]
+        elif isinstance(c, str) and len(c) == 1 and c.isprintable():
+            s += c
+    curses.curs_set(0)
+    return s.strip()
+
+
+# --- decide (Ben 2026-11-30): every agent's pending decision, on every machine, answered from one screen ------------
+# decide reads no screen and runs no model: it shows only question files the agents wrote, one per pane, in
+# ~/.local/state/decide/. An agent writes one with `decide ask` (JSON on stdin: task, context, questions);
+# Claude Code's AskUserQuestion writes one through a hook (`decide hooks`). An agent that asked in prose is prompted
+# to restate it that way. Answers go back by the agent's own selector (keys, while its AskUserQuestion is open) or as
+# a prompt, and the file is removed.
+DECIDE_DIR = os.path.join(STATE_ROOT, "decide")
+DECIDE_ASK = ("[decide] Ben answers questions from one screen now. Restate what you need from him as a decide question: "
+              "pipe JSON into `decide ask` (run `decide schema` for the format: the task's "
+              "number and name, 2-4 sentences of context, each question with its options and your recommendation). "
+              "Then end your turn; his answer arrives as a prompt.")
+DECIDE_SCHEMA = """{"task": {"id": "story 0.15", "title": "macOS support"},
+ "context": "2-4 sentences: what happened, why it needs Ben, what each choice costs.",
+ "questions": [{"header": "0.15 AC7", "question": "How should 0.15 close?", "multiSelect": false,
+   "options": [{"label": "Merge, route to 0.21", "description": "CI is green on the rest", "recommended": true},
+               {"label": "Hold 0.15 for green", "description": "Wait for the flaky test"}]}],
+ "repo": "optional: defaults to this folder's git repo"}
+task.id, task.title, context and at least one question with at least one option are required. Mark exactly one
+option per question recommended, unless you truly have none (then say why in context). Ben can always type his own
+answer or open your pane: don't add those as options."""
+
+
+def decide_file(pane):
+    return os.path.join(DECIDE_DIR, pane.replace(":", "_") + ".json")
+
+
+def decide_valid(d):
+    """The reason a question file is not usable, or None."""
+    if not isinstance(d, dict):
+        return "not a JSON object"
+    t = d.get("task")
+    if not (isinstance(t, dict) and str(t.get("id") or "").strip() and str(t.get("title") or "").strip()):
+        return 'task needs "id" (its number) and "title" (its name)'
+    if not str(d.get("context") or "").strip():
+        return '"context" is required: 2-4 sentences on what happened and what each choice costs'
+    qs = d.get("questions")
+    if not (isinstance(qs, list) and qs):
+        return '"questions" needs at least one question'
+    for i, q in enumerate(qs, 1):
+        if not (isinstance(q, dict) and str(q.get("question") or "").strip()):
+            return f'question {i} needs "question"'
+        os_ = q.get("options")
+        if not (isinstance(os_, list) and os_ and all(isinstance(o, dict) and str(o.get("label") or "").strip() for o in os_)):
+            return f'question {i} needs "options", each with a "label"'
+        if sum(bool(o.get("recommended")) for o in os_) > 1:
+            return f"question {i}: at most one option is recommended"
+        if not isinstance(q.get("multiSelect", False), bool):
+            return f'question {i}: "multiSelect" is true or false'
+    return None
+
+
+def git_repo(cwd):
+    try:
+        top = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=5)
+        return os.path.basename(top.stdout.strip()) if top.returncode == 0 and top.stdout.strip() else os.path.basename(cwd)
+    except (OSError, subprocess.TimeoutExpired):
+        return os.path.basename(cwd)
+
+
+def decide_write(d, pane, source):
+    d = dict(d, source=source, id=os.urandom(4).hex(), asked_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+             agent={"repo": d.get("repo") or git_repo(os.getcwd()), "machine": HOST, "pane": pane})
+    os.makedirs(DECIDE_DIR, exist_ok=True)
+    f = decide_file(pane)
+    with open(f + ".tmp", "w", encoding="utf-8") as fh:
+        json.dump(d, fh, ensure_ascii=False, indent=1)
+    os.replace(f + ".tmp", f)
+    return f
+
+
+def decide_ask(text):
+    """`decide ask`: validate the agent's JSON and write its pane's question file. A message, or exit 1 with why."""
+    pane = os.environ.get("HERDR_PANE_ID")
+    if not pane:
+        sys.exit("decide ask: run it from an agent in a herdr pane (no HERDR_PANE_ID)")
+    try:
+        d = json.loads(text)
+    except ValueError as e:
+        sys.exit(f"decide ask: not JSON: {e}")
+    why = decide_valid(d)
+    if why:
+        sys.exit(f"decide ask: {why}\n\n{DECIDE_SCHEMA}")
+    decide_write(d, pane, "ask")
+    return "decide ask: written. Ben answers with decide; his answer arrives as a prompt. End your turn now."
+
+
+def decide_hook(when):
+    """Claude's hooks: PreToolUse on AskUserQuestion writes the pane's file from the tool's own questions (no task or
+    context: AskUserQuestion has none); PostToolUse on it, and any prompt you send, removes the pane's file."""
+    pane = os.environ.get("HERDR_PANE_ID")
+    if not pane:
+        return
+    if when == "pre":
+        try:
+            ti = json.load(sys.stdin).get("tool_input") or {}
+        except ValueError:
+            return
+        qs = [{"header": q.get("header", ""), "question": q.get("question", ""), "multiSelect": bool(q.get("multiSelect")),
+               "options": [{"label": o.get("label", "").removesuffix(" (Recommended)"), "description": o.get("description", ""),
+                            "recommended": o.get("label", "").endswith("(Recommended)")} for o in q.get("options") or []]}
+              for q in ti.get("questions") or []]
+        if qs:
+            decide_write({"task": {}, "context": "", "questions": qs}, pane, "selector")
+    else:
+        try:
+            os.remove(decide_file(pane))
+        except OSError:
+            pass
+
+
+READ_FILES = ("import glob, json, os; d = os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'), 'decide'); "
+              "out = []\nfor f in glob.glob(os.path.join(d, '*.json')):\n  try: out.append(json.load(open(f, encoding='utf-8')))\n"
+              "  except (OSError, ValueError): pass\nprint(json.dumps(out))")
+
+
+def decide_files(m, ms):
+    """The question files on machine m (here, or over ssh)."""
+    if not m:
+        out = []
+        for f in glob.glob(os.path.join(DECIDE_DIR, "*.json")):
+            try:
+                with open(f, encoding="utf-8") as fh:
+                    out.append(json.load(fh))
+            except (OSError, ValueError):
+                pass
+        return out
+    try:
+        r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", ms[m][1], "python3 -c " + shlex.quote(READ_FILES)],
+                           capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
+        return json.loads(r.stdout) if r.returncode == 0 else []
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return []
+
+
+def decide_remove(m, ms, pane):
+    if not m:
+        try:
+            os.remove(decide_file(pane))
+        except OSError:
+            pass
+        return
+    rel = ".local/state/decide/" + pane.replace(":", "_") + ".json"
+    subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", ms[m][1], "rm -f " + shlex.quote(rel)],
+                   capture_output=True, timeout=15, stdin=subprocess.DEVNULL)
+
+
+def agents_on(m, ms):
+    try:
+        ags = real(json.loads(herdr(m, "agent", "list", timeout=5))["result"]["agents"])
+        ws = {w["workspace_id"]: w.get("label") or w["workspace_id"]
+              for w in json.loads(herdr(m, "workspace", "list", timeout=5))["result"]["workspaces"]}
+    except (RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+        return []
+    for a in ags:
+        a.update(machine=m, host=ms[m][0], workspace=ws.get(a.get("workspace_id"), a.get("workspace_id")))
+    return ags
+
+
+def gather(m, ms, asked):
+    """[(agent, file or None, note)] on machine m: each live agent's question file (a selector's only while it is
+    blocked on it); a blocked agent with none ("open the pane"); an agent that asked in prose, prompted once (per
+    stop) to restate its question as a file."""
+    ags, files = agents_on(m, ms), {d.get("agent", {}).get("pane"): d for d in decide_files(m, ms)}
+    out = []
+    for a in ags:
+        d, st, p = files.get(a["pane_id"]), a.get("agent_status"), a["pane_id"]
+        if d and (d.get("source") != "selector" or st == "blocked"):
+            out.append((a, d, ""))
+        elif st == "blocked":
+            out.append((a, None, "blocked on something that is no decide question"))
+        elif (a.get("tokens") or {}).get("queues_asks") and a.get("agent") == "claude":
+            k = f"{a['host']}/{p}/{a.get('state_change_seq')}"
+            if k not in asked:
+                try:
+                    submit(m, p, DECIDE_ASK)
+                    asked.add(k)
+                except (RuntimeError, OSError, subprocess.TimeoutExpired):
+                    continue
+            out.append((a, None, "asked in prose: asked to restate it for decide, waiting"))
+    return out
+
+
+def decide_pending(ms, asked):
+    with ThreadPoolExecutor(max(1, len(ms))) as ex:
+        return [x for part in ex.map(lambda m: gather(m, ms, asked), ms) for x in part]
+
+
+def selector_keys(d, answers):
+    """The keys that give an open AskUserQuestion these answers, question by question: a digit picks (an option's
+    place), the place after the options is "Type something." (then the text and Enter); a multi-select's digits tick
+    and Tab moves on; several questions or a multi-select end on the review page, whose 1 submits."""
+    steps = []
+    for q, (kind, v) in zip(d["questions"], answers):
+        if kind == "typed":
+            steps += [("keys", str(len(q["options"]) + 1)), ("text", v), ("keys", "enter")]
+        elif q.get("multiSelect"):
+            steps += [("keys", str(n)) for n in sorted(v)] + [("keys", "tab")]
+        else:
+            steps.append(("keys", str(v)))
+    if len(d["questions"]) > 1 or any(q.get("multiSelect") for q in d["questions"]):
+        steps.append(("keys", "1"))
+    return steps
+
+
+def answer_text(d, answers):
+    lines = []
+    for q, (kind, v) in zip(d["questions"], answers):
+        said = v if kind == "typed" else ", ".join(q["options"][n - 1]["label"] for n in sorted(v)) or "none of them" \
+            if q.get("multiSelect") else q["options"][v - 1]["label"]
+        lines.append(f"{q.get('header') or q['question']}: {said}")
+    return lines
+
+
+def decide_send(a, d, answers, ms):
+    """Back to the agent: by its selector while it is still blocked on this file's AskUserQuestion, else as a prompt.
+    The agent and its file are read again first; a file that changed or went is not answered. A message."""
+    m, p = a["machine"], a["pane_id"]
+    now = {x.get("agent", {}).get("pane"): x for x in decide_files(m, ms)}.get(p)
+    if not now or now.get("id") != d.get("id"):
+        return "its question changed or went since: not sent"
+    cur = next((x for x in agents_on(m, ms) if x["pane_id"] == p), None)
+    if not cur:
+        return "the agent is gone: not sent"
+    said, seq = answer_text(d, answers), cur.get("state_change_seq")
+    if d.get("source") == "selector":
+        if cur.get("agent_status") != "blocked":
+            return "its question is no longer open: not sent"
+        for kind, v in selector_keys(d, answers):
+            herdr(m, "pane", "send-text" if kind == "text" else "send-keys", p, v, timeout=5)
+            time.sleep(0.4)
+    else:
+        submit(m, p, "[decide] Ben's answer" + (f" ({d['task']['id']})" if d.get("task", {}).get("id") else "") + ":\n"
+               + "\n".join(said))
+    decide_remove(m, ms, p)
+    for _ in range(12):
+        time.sleep(0.5)
+        x = next((x for x in agents_on(m, ms) if x["pane_id"] == p), None)
+        if x and (x.get("state_change_seq") != seq or x.get("agent_status") == "working"):
+            return "; ".join(said) + ": sent, the agent took it"
+    return "; ".join(said) + ": sent (the agent hasn't started yet)"
+
+
+def decide_ui(scr, ms):
+    """Each agent's file in turn, each question in it in turn: the recommended option first (★, Enter takes it), the
+    others, Type an answer, Open the pane, Skip. Space ticks in a multi-select. q quits. Returns the log."""
+    curses.curs_set(0)
+    curses.use_default_colors()
+    scr.keypad(True)
+    asked, log, seen = set(), [], set()
+    todo = decide_pending(ms, asked)
+    ident = lambda a, d, note: (a["machine"], a["pane_id"], d and d.get("id"), note)
+
+    def show(head, body, items, sel, ticks, multi):
+        h, w = scr.getmaxyx()
+        scr.erase()
+        y = 0
+
+        def put(text, attr=0, indent=""):
+            nonlocal y
+            for ln in textwrap.wrap(text, max(20, w - 1 - len(indent))) or [""]:
+                if y < h - 1:
+                    scr.addstr(y, 0, (indent + ln)[:w - 1], attr)
+                    y += 1
+        for text, attr in head:
+            put(text, attr)
+        put("")
+        for text in body:
+            put(text)
+        put("")
+        for i, (kind, v) in enumerate(items):
+            on = curses.A_REVERSE if i == sel else 0
+            if kind == "opt":
+                n, o = v
+                box = ("[x] " if n in ticks else "[ ] ") if multi else ""
+                put(f"{'❯' if i == sel else ' '} {'★' if o.get('recommended') else ' '} {box}{o['label']}", on)
+                if o.get("description"):
+                    put(o["description"], curses.A_DIM, "       ")
+            else:
+                put(f"{'❯' if i == sel else ' '}   {v}", on)
+        put("")
+        put("Enter choose · ↑/↓ move" + (" · space tick" if multi else "") + " · o open the agent's chat · s skip · q quit",
+            curses.A_DIM)
+        for ln in log[-max(0, h - y - 1):]:
+            put(ln, curses.A_DIM)
+        scr.refresh()
+
+    def ask(head, body, items, multi=False, ticks=None):
+        """The chosen item's (kind, value), with the ticks for "done"; None to quit."""
+        sel, ticks = 0, set(ticks or ())
+        while True:
+            show(head, body, items, sel, ticks, multi)
+            c = key(scr)
+            kind, v = items[sel]
+            if c in ("up", "k"):
+                sel = (sel - 1) % len(items)
+            elif c in ("down", "j"):
+                sel = (sel + 1) % len(items)
+            elif c in ("q", "esc"):
+                return None
+            elif c == "o":
+                return ("open", None)
+            elif c == "s":
+                return ("skip", None)
+            elif kind == "opt" and multi and c in (" ", "enter"):
+                ticks ^= {v[0]}
+            elif c == "enter":
+                return ("ticks", ticks) if kind == "done" else (kind, v)
+
+    while True:
+        if not todo:  # an agent often asks again straight after an answer, or is restating: look a while longer
+            for _ in range(6):
+                todo = [x for x in decide_pending(ms, asked) if ident(*x) not in seen]
+                if todo:
+                    break
+                time.sleep(1)
+            if not todo:
+                return log
+        a, d, note = todo.pop(0)
+        seen.add(ident(a, d, note))
+        who = f"{a['workspace']} on {a['host']}"
+        more = f"   ({len(todo)} more)" if todo else ""
+        if not d:
+            r = ask([(who + more, curses.A_BOLD)], [note], [("open", "↗ Open the agent's chat"), ("skip", "Skip")])
+            if r is None:
+                return log
+            if r[0] == "open":
+                jump(a["machine"], a["pane_id"])
+            log.append(f"{who}: {'opened' if r[0] == 'open' else 'skipped'}")
+            continue
+        t = d.get("task") or {}
+        head = [((f"[{t.get('id')}] {t.get('title')}  ·  " if t.get("id") else "") + who + more, curses.A_BOLD)]
+        if d.get("context"):
+            head.append((d["context"], 0))
+        answers, qs = [], d["questions"]
+        for i, q in enumerate(qs):
+            multi = bool(q.get("multiSelect"))
+            opts = sorted(enumerate(q["options"], 1), key=lambda x: not x[1].get("recommended"))
+            items = [("opt", x) for x in opts]
+            if multi:
+                items.append(("done", "✔ Done: send the ticked ones"))
+            if not (multi and d.get("source") == "selector"):  # a typed answer to an open multi-select needs the pane
+                items.append(("type", "✎ Type an answer"))
+            items += [("open", "↗ Open the agent's chat (o)"), ("skip", "Skip")]
+            r = ask(head, [f"[{q.get('header') or 'question'}]" + (f"  {i + 1}/{len(qs)}" if len(qs) > 1 else ""),
+                           q["question"]], items, multi)
+            if r is None:
+                return log
+            if r[0] == "type":
+                text = prompt(scr, "Your answer: ")
+                r = ("typed", text) if text else ("skip", None)
+            if r[0] in ("open", "skip"):
+                if r[0] == "open":
+                    jump(a["machine"], a["pane_id"])
+                log.append(f"{who}: {'opened' if r[0] == 'open' else 'skipped'}")
+                answers = None
+                break
+            answers.append(("pick", r[1][0]) if r[0] == "opt" else r)
+        if answers:
+            try:
+                log.append(f"{who}: {decide_send(a, d, answers, ms)}")
+            except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+                log.append(f"{who}: not sent ({e})")
+
+
+def decide():
+    if not curses:
+        sys.exit("decide needs curses (Windows: py -m pip install windows-curses)")
+    log = curses.wrapper(decide_ui, machines())
+    print("\n".join(log) if log else "decide: no questions waiting")
+
+
+
+# The hook commands run `decide` from PATH (installed by your setup, as herdr-queues is): a checkout's path changes on
+# every upgrade. "post" starts Python only when this pane has a question file.
+HOOK = {"pre": '[ -n "$HERDR_PANE_ID" ] && command -v decide >/dev/null && decide pre; true',
+        "post": '[ -e "${XDG_STATE_HOME:-$HOME/.local/state}/decide/$(printf %s "$HERDR_PANE_ID" | tr : _).json" ] && decide post; true'}
+HOOK_EVENTS = [("PreToolUse", "AskUserQuestion", "pre"), ("PostToolUse", "AskUserQuestion", "post"),
+               ("PostToolUseFailure", "AskUserQuestion", "post"), ("UserPromptSubmit", None, "post")]
+
+
+def install_hooks(settings, remove=False):
+    """Claude settings with decide's hooks added (or removed), others untouched; idempotent."""
+    hooks = settings.setdefault("hooks", {})
+    mine = lambda h: (h.get("command") or "") in HOOK.values()
+    for ev in list(hooks):
+        for m in hooks[ev]:
+            m["hooks"] = [h for h in m.get("hooks", []) if not mine(h)]
+        hooks[ev] = [m for m in hooks[ev] if m.get("hooks")]
+        if not hooks[ev]:
+            del hooks[ev]
+    if not remove:
+        for ev, matcher, what in HOOK_EVENTS:
+            hooks.setdefault(ev, []).append(dict({"matcher": matcher} if matcher else {},
+                                                 hooks=[{"type": "command", "command": HOOK[what]}]))
+    if not hooks:
+        del settings["hooks"]
+    return settings
+
+
+def main(args):
+    cmd = args[0] if args else ""
+    if cmd == "ask":
+        print(decide_ask(sys.stdin.read()))
+    elif cmd == "schema":
+        print(DECIDE_SCHEMA)
+    elif cmd in ("pre", "post"):
+        decide_hook(cmd)
+    elif cmd == "hooks":
+        path = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "settings.json")
+        try:
+            cur = json.load(open(path, encoding="utf-8"))
+        except FileNotFoundError:
+            cur = {}
+        new = install_hooks(json.loads(json.dumps(cur)), remove=args[1:2] == ["remove"])
+        if new != cur:
+            with open(path + ".decide-tmp", "w", encoding="utf-8") as fh:
+                json.dump(new, fh, indent=2, ensure_ascii=False)
+                fh.write("\n")
+            os.replace(path + ".decide-tmp", path)
+        print(f"{path}: hooks {'removed' if args[1:2] == ['remove'] else 'in'} ({'changed' if new != cur else 'already so'}); "
+              "Claude sessions pick them up when they (re)start")
+    elif cmd == "":
+        decide()
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
