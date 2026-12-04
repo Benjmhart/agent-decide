@@ -30,7 +30,8 @@ decide reads no screen and runs no model. It shows only question files the agent
 
 - **`decide ask`**: an agent pipes its question in as JSON (`decide schema` prints the format): the task's number
   and name, a few sentences of context, each question with its options and the agent's recommendation. The file is
-  checked, and a bad one is refused with the reason.
+  checked, and a bad one is refused with the reason. It stays until decide sends the answer (a `/loop` wakeup or any
+  other prompt leaves it), or until the agent runs `decide done` because it was settled in the chat.
 - **Claude Code's AskUserQuestion**: with `decide hooks` installed, the question tool's own questions are written too,
   without task or context.
 - **A question asked in prose**: an agent that ended its turn asking you something (herdr-queues' ❓) is prompted

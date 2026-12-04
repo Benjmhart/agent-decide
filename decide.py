@@ -4,6 +4,7 @@
   decide              the screen: each question in turn, Claude Code question-tool style; o jumps to the agent's chat
   decide ask          an agent: its question for you, JSON on stdin (decide schema shows the format)
   decide schema       the JSON format
+  decide done         an agent: its question was settled another way (Ben answered in the chat): remove it
   decide hooks [remove]   Claude Code's AskUserQuestion hooks in ~/.claude/settings.json (its questions show up too)
   decide pre|post     run by those hooks
 
@@ -220,12 +221,15 @@ def decide_ask(text):
     if why:
         sys.exit(f"decide ask: {why}\n\n{DECIDE_SCHEMA}")
     decide_write(d, pane, "ask")
-    return "decide ask: written. Ben answers with decide; his answer arrives as a prompt. End your turn now."
+    return ("decide ask: written. Ben answers with decide; his answer arrives as a prompt. End your turn now. "
+            "If he settles it some other way (in your chat), run `decide done`.")
 
 
 def decide_hook(when):
     """Claude's hooks: PreToolUse on AskUserQuestion writes the pane's file from the tool's own questions (no task or
-    context: AskUserQuestion has none); PostToolUse on it, and any prompt you send, removes the pane's file."""
+    context: AskUserQuestion has none); PostToolUse on it, and any prompt, removes a selector's file. A `decide ask`
+    file stays through prompts: a /loop wakeup, an inbox notice or herdr-queues' nudge is a prompt too, and deleted
+    castiron's question twice before Ben saw it (2026-12-04). decide removes it with the answer; `decide done` too."""
     pane = os.environ.get("HERDR_PANE_ID")
     if not pane:
         return
@@ -241,6 +245,15 @@ def decide_hook(when):
         if qs:
             decide_write({"task": {}, "context": "", "questions": qs}, pane, "selector")
     else:
+        try:
+            ev = json.load(sys.stdin).get("hook_event_name", "")
+        except ValueError:
+            ev = ""
+        try:
+            if ev == "UserPromptSubmit" and json.load(open(decide_file(pane), encoding="utf-8")).get("source") == "ask":
+                return
+        except (OSError, ValueError):
+            pass
         try:
             os.remove(decide_file(pane))
         except OSError:
@@ -544,6 +557,12 @@ def main(args):
         print(DECIDE_SCHEMA)
     elif cmd in ("pre", "post"):
         decide_hook(cmd)
+    elif cmd == "done":
+        try:
+            os.remove(decide_file(os.environ.get("HERDR_PANE_ID", "")))
+            print("decide done: your question is removed")
+        except OSError:
+            print("decide done: no question was waiting")
     elif cmd == "hooks":
         path = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "settings.json")
         try:

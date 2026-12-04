@@ -33,8 +33,20 @@ ti = {"tool_input": {"questions": [{"header": "Ship", "question": "Ship it?", "m
 subprocess.run([sys.executable, "decide.py", "pre"], input=json.dumps(ti), text=True, env=env, check=True)
 s = json.load(open(os.path.join(os.environ["XDG_STATE_HOME"], "decide", "w3_p2.json")))
 assert s["source"] == "selector" and s["questions"][0]["options"][0] == {"label": "Yes", "description": "green", "recommended": True}
-subprocess.run([sys.executable, "decide.py", "post"], text=True, env=env, check=True)
+subprocess.run([sys.executable, "decide.py", "post"], input="{}", text=True, env=env, check=True)
 assert not os.path.exists(os.path.join(os.environ["XDG_STATE_HOME"], "decide", "w3_p2.json"))
+# a prompt (UserPromptSubmit) removes a selector's file but keeps a `decide ask` one: a /loop wakeup is a prompt too
+# (castiron 2026-12-04); `decide done` removes it
+F = os.path.join(os.environ["XDG_STATE_HOME"], "decide", "w3_p2.json")
+UPS = json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": "<<autonomous-loop-dynamic>>"})
+subprocess.run([sys.executable, "decide.py", "pre"], input=json.dumps(ti), text=True, env=env, check=True)
+subprocess.run([sys.executable, "decide.py", "post"], input=UPS, text=True, env=env, check=True)
+assert not os.path.exists(F)
+subprocess.run([sys.executable, "decide.py", "ask"], input=json.dumps(good), capture_output=True, text=True, env=env, check=True)
+subprocess.run([sys.executable, "decide.py", "post"], input=UPS, text=True, env=env, check=True)
+assert json.load(open(F))["source"] == "ask"
+assert "removed" in subprocess.run([sys.executable, "decide.py", "done"], capture_output=True, text=True, env=env).stdout
+assert not os.path.exists(F)
 
 # answering an open selector: a digit picks; the place after the options is "Type something."; a multi-select's digits
 # tick, Tab moves on; several questions or a multi-select end on the review page (1 submits)
