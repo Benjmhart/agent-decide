@@ -4,16 +4,25 @@ import json, os, subprocess, sys, tempfile
 os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp()
 import decide as d
 
-good = {"task": {"id": "story 0.15", "title": "macOS support"}, "context": "CI is green except one flaky test.",
+good = {"task": {"id": "story 0.15", "title": "macOS support"}, "context": "CI is green except one flaky test on macOS. Holding blocks story 0.16, which needs this merged first.",
         "questions": [{"header": "0.15 AC7", "question": "How should 0.15 close?",
-                       "options": [{"label": "Merge", "recommended": True}, {"label": "Hold"}]}]}
+                       "options": [{"label": "Merge", "description": "ships today, flaky test to 0.21", "recommended": True},
+                                   {"label": "Hold", "description": "clean close, blocks 0.16 a day"}]}]}
 assert d.decide_valid(good) is None
 assert "task" in d.decide_valid(dict(good, task={"id": "1"}))
 assert "context" in d.decide_valid(dict(good, context=" "))
 assert "at least one question" in d.decide_valid(dict(good, questions=[]))
 assert "options" in d.decide_valid(dict(good, questions=[{"question": "x", "options": []}]))
-two = [{"label": "a", "recommended": True}, {"label": "b", "recommended": True}]
+two = [{"label": "a", "description": "costs one thing here", "recommended": True},
+       {"label": "b", "description": "costs another thing", "recommended": True}]
 assert "at most one" in d.decide_valid(dict(good, questions=[{"question": "x", "options": two}]))
+# Ben 2026-12-04: enough context, a tradeoff per option, a recommendation (or why not)
+assert "context" in d.decide_valid(dict(good, context="Too short."))
+none = [dict(o, recommended=False) for o in two]
+assert "recommend" in d.decide_valid(dict(good, questions=[{"question": "x", "options": none}]))
+assert d.decide_valid(dict(good, questions=[{"question": "x", "options": none, "no_recommendation": "taste: Ben's call"}])) is None
+assert "tradeoff" in d.decide_valid(dict(good, questions=[{"question": "x", "options": [{"label": "a", "recommended": True}, two[1]]}]))
+assert "two" in d.decide_valid(dict(good, questions=[{"question": "x", "options": two[:1]}]))
 
 # decide ask: a pane is needed; a good file lands as <pane>.json with the agent filled in; a bad one exits 1 with why
 env = dict(os.environ, HERDR_PANE_ID="w2:p1")

@@ -11,7 +11,7 @@
 decide reads no screen and runs no model: it shows only the question files agents write (one per pane, in
 ~/.local/state/decide/). Standard library only.
 """
-import glob, json, os, shlex, socket, subprocess, sys, textwrap, time
+import glob, json, os, re, shlex, socket, subprocess, sys, textwrap, time
 from concurrent.futures import ThreadPoolExecutor
 try:
     import curses
@@ -89,8 +89,11 @@ ARROWS = {"A": "up", "B": "down", "C": "right", "D": "left"}
 
 
 def key(scr):
-    """One key as a name or a character."""
-    c = scr.get_wch()
+    """One key as a name or a character; None when the screen's timeout passes first."""
+    try:
+        c = scr.get_wch()
+    except curses.error:
+        return None
     if c in (curses.KEY_UP, curses.KEY_DOWN):
         return "up" if c == curses.KEY_UP else "down"
     if c in ("\n", "\r", curses.KEY_ENTER):
@@ -109,7 +112,7 @@ def key(scr):
         except curses.error:
             pass
         finally:
-            scr.nodelay(False)
+            scr.timeout(1000)   # back to decide's 1 s redraw, never blocking
         return ARROWS.get(seq[-1:], "esc") if seq[:1] in ("[", "O") else "esc"
     return c
 
@@ -148,16 +151,19 @@ DECIDE_DIR = os.path.join(STATE_ROOT, "decide")
 DECIDE_ASK = ("[decide] Ben answers questions from one screen now. Restate what you need from him as a decide question: "
               "pipe JSON into `decide ask` (run `decide schema` for the format: the task's "
               "number and name, 2-4 sentences of context, each question with its options and your recommendation). "
-              "Then end your turn; his answer arrives as a prompt.")
+              "In your reply, write the same question out in full too (what happened, the options and their tradeoffs, your "
+              "recommendation), so he can answer in your chat; don't just point him to decide. Then end your turn.")
 DECIDE_SCHEMA = """{"task": {"id": "story 0.15", "title": "macOS support"},
  "context": "2-4 sentences: what happened, why it needs Ben, what each choice costs.",
  "questions": [{"header": "0.15 AC7", "question": "How should 0.15 close?", "multiSelect": false,
-   "options": [{"label": "Merge, route to 0.21", "description": "CI is green on the rest", "recommended": true},
-               {"label": "Hold 0.15 for green", "description": "Wait for the flaky test"}]}],
+   "options": [{"label": "Merge, route to 0.21", "description": "Ships today; the flaky test moves to 0.21", "recommended": true},
+               {"label": "Hold 0.15 for green", "description": "Clean close, but blocks 0.16 a day or more"}]}],
  "repo": "optional: defaults to this folder's git repo"}
-task.id, task.title, context and at least one question with at least one option are required. Mark exactly one
-option per question recommended, unless you truly have none (then say why in context). Ben can always type his own
-answer or open your pane: don't add those as options."""
+Required: task.id and task.title; context of 2-4 full sentences (Ben answers from the card alone, without your chat);
+each question with 2+ options, each option a description of its tradeoff; exactly one option recommended, or
+"no_recommendation": "why" on the question. Ben can always type his own answer or open your pane: don't add those
+as options. Also write the question out in full in your reply: he may answer in your chat (then run `decide done`).
+`decide done` withdraws your question; a new `decide ask` replaces it."""
 
 
 def decide_file(pane):
@@ -171,8 +177,11 @@ def decide_valid(d):
     t = d.get("task")
     if not (isinstance(t, dict) and str(t.get("id") or "").strip() and str(t.get("title") or "").strip()):
         return 'task needs "id" (its number) and "title" (its name)'
-    if not str(d.get("context") or "").strip():
-        return '"context" is required: 2-4 sentences on what happened and what each choice costs'
+    ctx = str(d.get("context") or "").strip()
+    if len(ctx) < 100 or len(re.findall(r"[.!?](\s|$)", ctx)) < 2:
+        # Ben 2026-12-04: questions arrived without enough context to answer from the card
+        return ('"context" needs 2-4 full sentences (100+ characters): what happened, why it needs Ben, what is at '
+                'stake. He answers from this card alone, without your chat')
     qs = d.get("questions")
     if not (isinstance(qs, list) and qs):
         return '"questions" needs at least one question'
@@ -180,10 +189,17 @@ def decide_valid(d):
         if not (isinstance(q, dict) and str(q.get("question") or "").strip()):
             return f'question {i} needs "question"'
         os_ = q.get("options")
-        if not (isinstance(os_, list) and os_ and all(isinstance(o, dict) and str(o.get("label") or "").strip() for o in os_)):
-            return f'question {i} needs "options", each with a "label"'
-        if sum(bool(o.get("recommended")) for o in os_) > 1:
+        if not (isinstance(os_, list) and len(os_) >= 2 and all(isinstance(o, dict) and str(o.get("label") or "").strip() for o in os_)):
+            return f'question {i} needs at least two "options", each with a "label"'
+        if not all(len(str(o.get("description") or "").strip()) >= 15 for o in os_):
+            return (f'question {i}: every option needs a "description" with its tradeoff: what it costs or risks, '
+                    'what it gets')
+        n = sum(bool(o.get("recommended")) for o in os_)
+        if n > 1:
             return f"question {i}: at most one option is recommended"
+        if n == 0 and not str(q.get("no_recommendation") or "").strip():
+            return (f'question {i}: mark the option you recommend ("recommended": true), or say in "no_recommendation" '
+                    'why you cannot')
         if not isinstance(q.get("multiSelect", False), bool):
             return f'question {i}: "multiSelect" is true or false'
     return None
@@ -221,8 +237,9 @@ def decide_ask(text):
     if why:
         sys.exit(f"decide ask: {why}\n\n{DECIDE_SCHEMA}")
     decide_write(d, pane, "ask")
-    return ("decide ask: written. Ben answers with decide; his answer arrives as a prompt. End your turn now. "
-            "If he settles it some other way (in your chat), run `decide done`.")
+    return ("decide ask: written. Now write the same question out in full in your reply (context, options with their "
+            "tradeoffs, your recommendation) so Ben can answer in your chat, and end your turn. His answer arrives "
+            "as a prompt. If he answers in the chat, or the question no longer matters, run `decide done`.")
 
 
 def decide_hook(when):
@@ -392,15 +409,75 @@ def decide_send(a, d, answers, ms):
     return "; ".join(said) + ": sent (the agent hasn't started yet)"
 
 
+RESTATE_WAIT = 90   # s an agent asked in prose gets to restate it with `decide ask` before it shows as a card
+FOLLOWUP_WAIT = 8   # s decide stays open after the last answer, for the agent's next question
+
+
 def decide_ui(scr, ms):
     """Each agent's file in turn, each question in it in turn: the recommended option first (★, Enter takes it), the
-    others, Type an answer, Open the pane, Skip. Space ticks in a multi-select. q quits. Returns the log."""
+    others, Type an answer, Open the pane, Skip. Space ticks in a multi-select. q quits. Returns the log.
+    Polling and sending run in the background (Ben 2026-12-04: the screen stalled, worst after the last answer): the
+    screen redraws every second. An agent that asked in prose is prompted to restate it and shows on a waiting line,
+    not a card, until it does (or RESTATE_WAIT passes); decide closes FOLLOWUP_WAIT s after the queue is done."""
+    import threading
     curses.curs_set(0)
     curses.use_default_colors()
     scr.keypad(True)
+    scr.timeout(1000)
     asked, log, seen = set(), [], set()
-    todo = decide_pending(ms, asked)
+    lock, S = threading.Lock(), {"cards": [], "restating": {}, "polls": 0, "sending": 0, "quiet": time.time(), "run": True}
     ident = lambda a, d, note: (a["machine"], a["pane_id"], d and d.get("id"), note)
+    who_of = lambda a: f"{a['workspace']} on {a['host']}"
+    PROSE = "asked in prose"
+
+    def poll():
+        while S["run"]:
+            try:
+                res = decide_pending(ms, asked)
+            except Exception as e:   # the screen must not wait on a poller that died
+                res = []
+                with lock:
+                    log.append(f"poll failed: {e}")
+            now = time.time()
+            with lock:
+                first, cards = S["restating"], []
+                restating = {}
+                for a, d, note in res:
+                    k = (a["machine"], a["pane_id"])
+                    if not d and note.startswith(PROSE):
+                        restating[k] = first.get(k, (now, a))[0], a
+                        if now - restating[k][0] < RESTATE_WAIT:
+                            continue
+                        note = (f"asked in prose and didn't restate it for decide in {RESTATE_WAIT} s; "
+                                "its chat has the question")
+                    cards.append((a, d, note))
+                S["cards"], S["restating"], S["polls"] = cards, restating, S["polls"] + 1
+            for _ in range(6):
+                if not S["run"]:
+                    return
+                time.sleep(0.5)
+
+    def send(a, d, answers):
+        try:
+            r = decide_send(a, d, answers, ms)
+        except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+            r = f"not sent ({e})"
+        with lock:
+            log.append(f"{who_of(a)}: {r}")
+            S["sending"] -= 1
+            S["quiet"] = time.time()
+
+    def nxt():
+        with lock:
+            todo = [c for c in S["cards"] if ident(*c) not in seen]
+        return todo
+
+    def status():
+        with lock:
+            lines = [f"sending {S['sending']} answer(s)…"] if S["sending"] else []
+            lines += [f"waiting for {who_of(a)} to restate its prose question for decide ({int(time.time() - t)} s)"
+                      for t, a in S["restating"].values()]
+            return lines, list(log)
 
     def show(head, body, items, sel, ticks, multi):
         h, w = scr.getmaxyx()
@@ -430,18 +507,28 @@ def decide_ui(scr, ms):
             else:
                 put(f"{'❯' if i == sel else ' '}   {v}", on)
         put("")
-        put("Enter choose · ↑/↓ move" + (" · space tick" if multi else "") + " · o open the agent's chat · s skip · q quit",
-            curses.A_DIM)
-        for ln in log[-max(0, h - y - 1):]:
+        put(("Enter choose · ↑/↓ move" + (" · space tick" if multi else "") + " · o open the agent's chat · s skip · "
+             if items else "") + "q quit", curses.A_DIM)
+        st, lg = status()
+        for ln in st + lg[-max(0, h - y - 1 - len(st)):]:
             put(ln, curses.A_DIM)
         scr.refresh()
 
-    def ask(head, body, items, multi=False, ticks=None):
-        """The chosen item's (kind, value), with the ticks for "done"; None to quit."""
+    def ask(head, body, items, multi=False, ticks=None, cid=None):
+        """The chosen item's (kind, value), with the ticks for "done"; None to quit; ("gone", None) when a newer poll
+        no longer has this card (the agent withdrew it with `decide done`, or it was answered in the chat)."""
         sel, ticks = 0, set(ticks or ())
+        with lock:
+            n0 = S["polls"]
         while True:
-            show(head, body, items, sel, ticks, multi)
+            with lock:
+                if cid and S["polls"] > n0 + 1 and all(ident(*c) != cid for c in S["cards"]):
+                    return ("gone", None)
+            more = len(nxt())
+            show([(head[0][0] + (f"   ({more} more)" if more else ""), head[0][1])] + head[1:], body, items, sel, ticks, multi)
             c = key(scr)
+            if c is None:
+                continue
             kind, v = items[sel]
             if c in ("up", "k"):
                 sel = (sel - 1) % len(items)
@@ -458,60 +545,74 @@ def decide_ui(scr, ms):
             elif c == "enter":
                 return ("ticks", ticks) if kind == "done" else (kind, v)
 
-    while True:
-        if not todo:  # an agent often asks again straight after an answer, or is restating: look a while longer
-            for _ in range(6):
-                todo = [x for x in decide_pending(ms, asked) if ident(*x) not in seen]
-                if todo:
-                    break
-                time.sleep(1)
+    threading.Thread(target=poll, daemon=True).start()
+    try:
+        while True:
+            todo = nxt()
             if not todo:
-                return log
-        a, d, note = todo.pop(0)
-        seen.add(ident(a, d, note))
-        who = f"{a['workspace']} on {a['host']}"
-        more = f"   ({len(todo)} more)" if todo else ""
-        if not d:
-            r = ask([(who + more, curses.A_BOLD)], [note], [("open", "↗ Open the agent's chat"), ("skip", "Skip")])
-            if r is None:
-                return log
-            if r[0] == "open":
-                jump(a["machine"], a["pane_id"])
-            log.append(f"{who}: {'opened' if r[0] == 'open' else 'skipped'}")
-            continue
-        t = d.get("task") or {}
-        head = [((f"[{t.get('id')}] {t.get('title')}  ·  " if t.get("id") else "") + who + more, curses.A_BOLD)]
-        if d.get("context"):
-            head.append((d["context"], 0))
-        answers, qs = [], d["questions"]
-        for i, q in enumerate(qs):
-            multi = bool(q.get("multiSelect"))
-            opts = sorted(enumerate(q["options"], 1), key=lambda x: not x[1].get("recommended"))
-            items = [("opt", x) for x in opts]
-            if multi:
-                items.append(("done", "✔ Done: send the ticked ones"))
-            if not (multi and d.get("source") == "selector"):  # a typed answer to an open multi-select needs the pane
-                items.append(("type", "✎ Type an answer"))
-            items += [("open", "↗ Open the agent's chat (o)"), ("skip", "Skip")]
-            r = ask(head, [f"[{q.get('header') or 'question'}]" + (f"  {i + 1}/{len(qs)}" if len(qs) > 1 else ""),
-                           q["question"]], items, multi)
-            if r is None:
-                return log
-            if r[0] == "type":
-                text = prompt(scr, "Your answer: ")
-                r = ("typed", text) if text else ("skip", None)
-            if r[0] in ("open", "skip"):
+                with lock:
+                    busy = S["sending"] or S["restating"] or not S["polls"]
+                    if busy:
+                        S["quiet"] = time.time()
+                    done = not busy and (not seen or time.time() - S["quiet"] > FOLLOWUP_WAIT)
+                if done:
+                    return log
+                show([("decide", curses.A_BOLD)], ["Looking for questions on " + ", ".join(v[0] for v in ms.values()) + "…"
+                      if not S["polls"] else "Nothing to answer right now; checking for follow-ups."], [], 0, set(), False)
+                if key(scr) in ("q", "esc"):
+                    return log
+                continue
+            a, d, note = todo[0]
+            seen.add(ident(a, d, note))
+            who = who_of(a)
+            if not d:
+                r = ask([(who, curses.A_BOLD)], [note], [("open", "↗ Open the agent's chat"), ("skip", "Skip")],
+                        cid=ident(a, d, note))
+                if r is None:
+                    return log
                 if r[0] == "open":
                     jump(a["machine"], a["pane_id"])
-                log.append(f"{who}: {'opened' if r[0] == 'open' else 'skipped'}")
-                answers = None
-                break
-            answers.append(("pick", r[1][0]) if r[0] == "opt" else r)
-        if answers:
-            try:
-                log.append(f"{who}: {decide_send(a, d, answers, ms)}")
-            except (RuntimeError, OSError, subprocess.SubprocessError) as e:
-                log.append(f"{who}: not sent ({e})")
+                log.append(f"{who}: " + {"open": "opened", "skip": "skipped", "gone": "no longer waiting"}[r[0]])
+                continue
+            t = d.get("task") or {}
+            head = [((f"[{t.get('id')}] {t.get('title')}  ·  " if t.get("id") else "") + who, curses.A_BOLD)]
+            if d.get("context"):
+                head.append((d["context"], 0))
+            answers, qs = [], d["questions"]
+            for i, q in enumerate(qs):
+                multi = bool(q.get("multiSelect"))
+                opts = sorted(enumerate(q["options"], 1), key=lambda x: not x[1].get("recommended"))
+                items = [("opt", x) for x in opts]
+                if multi:
+                    items.append(("done", "✔ Done: send the ticked ones"))
+                if not (multi and d.get("source") == "selector"):  # a typed answer to an open multi-select needs the pane
+                    items.append(("type", "✎ Type an answer"))
+                items += [("open", "↗ Open the agent's chat (o)"), ("skip", "Skip")]
+                body = [f"[{q.get('header') or 'question'}]" + (f"  {i + 1}/{len(qs)}" if len(qs) > 1 else ""), q["question"]]
+                if q.get("no_recommendation"):
+                    body.append(f"No recommendation: {q['no_recommendation']}")
+                r = ask(head, body, items, multi, cid=ident(a, d, note))
+                if r is None:
+                    return log
+                if r[0] == "type":
+                    text = prompt(scr, "Your answer: ")
+                    r = ("typed", text) if text else ("skip", None)
+                if r[0] in ("open", "skip", "gone"):
+                    if r[0] == "open":
+                        jump(a["machine"], a["pane_id"])
+                    log.append(f"{who}: " + {"open": "opened", "skip": "skipped", "gone": "question withdrawn"}[r[0]])
+                    answers = None
+                    break
+                answers.append(("pick", r[1][0]) if r[0] == "opt" else r)
+            if answers:
+                with lock:
+                    S["sending"] += 1
+                threading.Thread(target=send, args=(a, d, answers), daemon=True).start()
+    finally:
+        S["run"] = False
+        end = time.time() + 15
+        while S["sending"] and time.time() < end:   # an answer on its way is finished, not cut off
+            time.sleep(0.2)
 
 
 def decide():
