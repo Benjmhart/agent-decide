@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""decide-connector-herdr: decide and errands reach agents in herdr (https://herdr.dev) through this.
+
+The connector interface (any executable named decide-connector-NAME on PATH; JSON or text on stdout, exit 1 on failure):
+  whoami                  the id of the agent this process runs in (from its environment), or exit 1
+  machines                [{"name", "ssh"}]: machines this tool knows (decide's machines file comes first)
+  agents                  [{"id", "name", "agent", "state", "seq", "asked_in_prose"}] on this machine. state: idle |
+                          working | blocked | done | unknown. seq changes whenever the agent's state does.
+                          asked_in_prose: it ended its turn asking a question in prose (decide nudges it to restate)
+  prompt ID TEXT          send TEXT to agent ID as a prompt (submitted)
+  keys ID KEY...          press keys in agent ID (digits, tab, enter, ...)
+  text ID TEXT            type TEXT into agent ID without submitting
+  jump MACHINE ID         show agent ID (on MACHINE, "" for this one) to the person at this screen
+decide runs every command but jump on the agent's own machine (over ssh for another), so a connector only ever
+acts locally. Standard library only.
+"""
+import json, os, subprocess, sys, time
+
+HERDR = os.environ.get("HERDR_BIN_PATH") or "herdr"
+
+
+def herdr(*args, timeout=5):
+    r = subprocess.run([HERDR, *args], capture_output=True, text=True, timeout=timeout)
+    if r.returncode:
+        raise RuntimeError(f"herdr {' '.join(args[:2])}: {r.stderr.strip() or r.stdout.strip()}")
+    return r.stdout
+
+
+def boxed(pane):
+    """Text typed in a Claude agent's box and not sent: herdr's agent prompt left it there (Enter was a newline)."""
+    try:
+        t = herdr("agent", "read", pane, "--source", "visible", timeout=4).splitlines()
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        return False
+    r = [i for i, ln in enumerate(t) if ln.lstrip().startswith("─")]
+    return len(r) >= 2 and any(ln.strip().removeprefix("❯").strip() for ln in t[r[-2] + 1:r[-1]])
+
+
+def agents():
+    ags = json.loads(herdr("agent", "list"))["result"]["agents"]
+    ws = {w["workspace_id"]: w.get("label") or w["workspace_id"]
+          for w in json.loads(herdr("workspace", "list"))["result"]["workspaces"]}
+    return [{"id": a["pane_id"], "name": ws.get(a.get("workspace_id"), a.get("workspace_id")), "agent": a.get("agent"),
+             "state": a.get("agent_status") or "unknown", "seq": a.get("state_change_seq"),
+             # herdr-queues marks an agent whose last turn ended in a question (❓)
+             "asked_in_prose": bool((a.get("tokens") or {}).get("queues_asks")) and a.get("agent") == "claude"}
+            for a in ags if not (a.get("tokens") or {}).get("queues_heading_for")]   # herdr-queues' heading rows
+
+
+def main(a):
+    cmd = a[0] if a else ""
+    if cmd == "whoami":
+        if not os.environ.get("HERDR_PANE_ID"):
+            sys.exit(1)
+        print(os.environ["HERDR_PANE_ID"])
+    elif cmd == "machines":
+        out = []
+        for ln in herdr("machine", "list").splitlines():
+            f = ln.split("\t")
+            if len(f) >= 5 and f[4] == "enabled":
+                out.append({"name": f[1], "ssh": f[2]})
+        print(json.dumps(out))
+    elif cmd == "agents":
+        print(json.dumps(agents()))
+    elif cmd == "prompt" and len(a) == 3:
+        # Where Enter is a newline (alt+enter submits), the text is still in the box a second later: alt+enter sends it
+        herdr("agent", "prompt", a[1], a[2], timeout=10)
+        for _ in range(3):
+            time.sleep(1)
+            if not boxed(a[1]):
+                return
+            herdr("agent", "send-keys", a[1], "alt+enter")
+    elif cmd == "keys" and len(a) >= 3:
+        for k in a[2:]:
+            herdr("pane", "send-keys", a[1], k)
+            time.sleep(0.4)
+    elif cmd == "text" and len(a) == 3:
+        herdr("pane", "send-text", a[1], a[2])
+    elif cmd == "jump" and len(a) == 3:
+        # herdr-queues' jump also switches the herdr window to another machine; without it, focus on its own server
+        if a[1]:
+            try:
+                if subprocess.run(["herdr-queues", "jump", a[1], a[2]], capture_output=True, timeout=20).returncode == 0:
+                    return
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        herdr(*(["--machine", a[1]] if a[1] else []), "agent", "focus", a[2])
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except (RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
+        sys.exit(f"decide-connector-herdr: {e}")

@@ -13,7 +13,7 @@ One JSON file per errand in ~/.local/state/errands/ on the filing agent's machin
 its .log when it runs). Standard library; shares decide.py's machine list and prompt.
 """
 import json, os, shlex, subprocess, sys, time
-from decide import HOST, STATE_ROOT, machines, submit, git_repo
+from decide import HOST, STATE_ROOT, machines, submit, git_repo, whoami
 
 DIR = os.path.join(STATE_ROOT, "errands")
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
@@ -85,7 +85,7 @@ def add(args):
         sys.exit("usage: errands add --at HOST [--why TEXT] WHAT")
     e = {"id": os.urandom(2).hex(), "at": at, "what": " ".join(what), "why": why,
          "added": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-         "agent": {"repo": git_repo(os.getcwd()), "machine": HOST, "pane": os.environ.get("HERDR_PANE_ID", "")}}
+         "agent": dict(zip(("via", "pane"), whoami()), repo=git_repo(os.getcwd()), machine=HOST)}
     os.makedirs(DIR, exist_ok=True)
     with open(os.path.join(DIR, e["id"] + ".json"), "w", encoding="utf-8") as fh:
         json.dump(e, fh, ensure_ascii=False, indent=1)
@@ -106,7 +106,7 @@ def close(eid, note, tell):
     pane = e["agent"].get("pane")
     if tell and pane:
         try:
-            submit(m or None, pane, f"[errands] Ben did errand {eid} at {e['at']}: {e['what']}" + (f" -- {note}" if note else ""))
+            submit(m, pane, via=e["agent"].get("via") or "herdr", ms=ms, text=f"[errands] Ben did errand {eid} at {e['at']}: {e['what']}" + (f" -- {note}" if note else ""))
             print(f"done {eid}; told the {e['agent']['repo']} agent on {e['agent']['machine']}")
         except Exception as x:  # the pane is gone, or herdr is down: the errand is closed anyway
             print(f"done {eid}; could not tell its agent ({x})")

@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""decide-connector-tmux: decide and errands reach agents running in tmux panes through this.
+
+The interface is described in decide-connector-herdr. tmux knows no agent state: every agent is "unknown" and its
+seq is a hash of its screen, so decide shows its questions and knows a prompt arrived when the screen changed.
+An agent is a pane whose foreground command is one of DECIDE_TMUX_AGENTS (default: claude codex pi gemini). A prompt
+is submitted with DECIDE_TMUX_SUBMIT (default Enter; M-Enter where Enter is bound to a newline).
+Standard library only.
+"""
+import hashlib, json, os, subprocess, sys
+
+AGENTS = (os.environ.get("DECIDE_TMUX_AGENTS") or "claude codex pi gemini").split()
+KEY = {"enter": "Enter", "tab": "Tab", "esc": "Escape", "up": "Up", "down": "Down", "alt+enter": "M-Enter"}
+
+
+def tmux(*args, timeout=5):
+    r = subprocess.run(["tmux", *args], capture_output=True, text=True, timeout=timeout)
+    if r.returncode:
+        raise RuntimeError(f"tmux {args[0]}: {r.stderr.strip()}")
+    return r.stdout
+
+
+def agents():
+    out = []
+    try:
+        rows = tmux("list-panes", "-a", "-F", "#{pane_id}\t#{pane_current_command}\t#{session_name}:#{window_name}")
+    except RuntimeError:   # no tmux server: no agents
+        return out
+    for ln in rows.splitlines():
+        pid, cmd, name = (ln.split("\t") + ["", ""])[:3]
+        if cmd in AGENTS:
+            screen = tmux("capture-pane", "-p", "-t", pid)
+            out.append({"id": pid, "name": name, "agent": cmd, "state": "unknown",
+                        "seq": hashlib.sha1(screen.encode()).hexdigest()[:12], "asked_in_prose": False})
+    return out
+
+
+def main(a):
+    cmd = a[0] if a else ""
+    if cmd == "whoami":
+        if not os.environ.get("TMUX_PANE"):
+            sys.exit(1)
+        print(os.environ["TMUX_PANE"])
+    elif cmd == "machines":
+        print("[]")
+    elif cmd == "agents":
+        print(json.dumps(agents()))
+    elif cmd == "prompt" and len(a) == 3:
+        tmux("send-keys", "-t", a[1], "-l", a[2])
+        tmux("send-keys", "-t", a[1], os.environ.get("DECIDE_TMUX_SUBMIT") or "Enter")
+    elif cmd == "keys" and len(a) >= 3:
+        tmux("send-keys", "-t", a[1], *[KEY.get(k, k) for k in a[2:]])
+    elif cmd == "text" and len(a) == 3:
+        tmux("send-keys", "-t", a[1], "-l", a[2])
+    elif cmd == "jump" and len(a) == 3:
+        if a[1]:   # tmux can't reach another machine's screen: say how to get there
+            print(f"on {a[1]}: tmux attach \\; select-pane -t {a[2]}")
+            return
+        tgt = tmux("display-message", "-p", "-t", a[2], "#{session_name}:#{window_index}").strip()
+        tmux("switch-client", "-t", tgt) if os.environ.get("TMUX") else None
+        tmux("select-window", "-t", tgt)
+        tmux("select-pane", "-t", a[2])
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+        sys.exit(f"decide-connector-tmux: {e}")

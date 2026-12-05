@@ -2,7 +2,29 @@
 """python3 test_decide.py: the question file's checks, the keys an open AskUserQuestion gets, the hooks installer."""
 import json, os, subprocess, sys, tempfile
 os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp()
+os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp()
+HERE = os.path.dirname(os.path.abspath(__file__))
+os.environ["PATH"] = os.path.join(HERE, "connectors") + os.pathsep + os.environ["PATH"]   # the connectors shipped here
+os.environ.pop("TMUX_PANE", None); os.environ.pop("HERDR_PANE_ID", None)
 import decide as d
+
+# the registry: connectors found on PATH, herdr first; machines from the machines file, this machine left out
+assert d.connectors()[:2] == ["herdr", "tmux"], d.connectors()
+os.makedirs(os.path.join(os.environ["XDG_CONFIG_HOME"], "decide"))
+open(os.path.join(os.environ["XDG_CONFIG_HOME"], "decide", "machines"), "w").write(
+    f"# name ssh-target\nmicro ben@micro.tail  # the laptop\n{d.HOST} localhost\n\nsurf surf.lan\n")
+assert d.machines() == {"": (d.HOST, None), "micro": ("micro", "ben@micro.tail"), "surf": ("surf", "surf.lan")}, d.machines()
+# a connector of its own: agents come back in decide's terms, tagged with the connector that reaches them
+FAKE = tempfile.mkdtemp()
+open(os.path.join(FAKE, "decide-connector-fake"), "w").write(
+    "#!/bin/sh\ncase $1 in agents) echo '[{\"id\": \"a1\", \"name\": \"proj\", \"state\": \"blocked\", \"seq\": 3}]';;"
+    " whoami) exit 1;; *) exit 1;; esac\n")
+os.chmod(os.path.join(FAKE, "decide-connector-fake"), 0o755)
+os.environ["PATH"] = FAKE + os.pathsep + os.environ["PATH"]
+ag = d.agents_on("", {"": (d.HOST, None)}, "fake")
+assert ag == [{"pane_id": "a1", "workspace": "proj", "agent": None, "agent_status": "blocked", "state_change_seq": 3,
+               "asked_in_prose": False, "via": "fake", "machine": "", "host": d.HOST}], ag
+assert d.whoami() == (None, None)   # no HERDR_PANE_ID, no TMUX_PANE
 
 good = {"task": {"id": "story 0.15", "title": "macOS support"}, "context": "CI is green except one flaky test on macOS. Holding blocks story 0.16, which needs this merged first.",
         "questions": [{"header": "0.15 AC7", "question": "How should 0.15 close?",
@@ -80,7 +102,7 @@ SD = tempfile.mkdtemp(); os.environ["ERRANDS_SCRIPTS"] = SD
 open(os.path.join(SD, "a.sh"), "w").write("#!/bin/sh\n# NEEDS-BEN: sudo for the disk\n")
 open(os.path.join(SD, "b.sh"), "w").write("#!/bin/sh\n# NEEDS-BEN: already ran\n"); open(os.path.join(SD, "b.log"), "w").write("ok")
 _ms, _sub, sent = e.machines, e.submit, []
-e.machines, e.submit = (lambda: {"": (d.HOST, None)}), (lambda m, p, t: sent.append((m, p, t)))
+e.machines, e.submit = (lambda: {"": (d.HOST, None)}), (lambda m, p, via=None, ms=None, text=None: sent.append((m, p, via, text)))
 os.environ["HERDR_PANE_ID"] = "w4:p1"
 try:
     with contextlib.redirect_stdout(io.StringIO()) as o:
@@ -96,7 +118,7 @@ try:
     with contextlib.redirect_stdout(io.StringIO()):
         e.close(eid, "done at 3pm", True)
     assert not os.path.exists(os.path.join(e.DIR, eid + ".json"))
-    assert sent == [(None, "w4:p1", f"[errands] Ben did errand {eid} at micro: plug in the key -- done at 3pm")], sent
+    assert sent == [("", "w4:p1", "herdr", f"[errands] Ben did errand {eid} at micro: plug in the key -- done at 3pm")], sent
     with contextlib.redirect_stdout(io.StringIO()):
         e.add(["--at", "micro", "x"])
     eid = [f for f in os.listdir(e.DIR)][0][:-5]

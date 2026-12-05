@@ -1,6 +1,6 @@
 # herdr-decide
 
-Every decision your coding agents are waiting on, on every machine [herdr](https://herdr.dev) reaches, answered
+Every decision your coding agents are waiting on, on every machine you reach over ssh, answered
 from one screen, the way Claude Code asks its own questions:
 
 ```
@@ -20,8 +20,8 @@ Enter choose · ↑/↓ move · o open the agent's chat · s skip · q quit
 ```
 
 The agent's recommendation comes first (★), so Enter takes it. Type your own answer, or press `o` to jump to the
-agent's chat when you need more context; on another machine, [herdr-queues](https://github.com/Benjmhart/herdr-queues)'
-jump switches the herdr window there.
+agent's chat when you need more context. Agents are reached through connectors: [herdr](https://herdr.dev) and tmux
+ship here, and anything else can have one.
 
 ## How questions get there
 
@@ -37,7 +37,7 @@ decide reads no screen and runs no model. It shows only question files the agent
 - **Claude Code's AskUserQuestion**: with `decide hooks` installed, the question tool's own questions are written too,
   without task or context.
 - **A question asked in prose**: while decide is open, an agent that ended its turn asking you something
-  (herdr-queues' ❓, Claude Code agents) is prompted once to restate it with `decide ask`. decide shows it on a
+  (herdr with [herdr-queues](https://github.com/Benjmhart/herdr-queues)' ❓) is prompted once to restate it with `decide ask`. decide shows it on a
   waiting line, not a card, and its question appears as soon as it is written. One that hasn't restated it within
   90 s shows as a card that opens its chat.
 
@@ -66,11 +66,31 @@ One file per errand in `~/.local/state/errands/` on the filing agent's machine. 
 you to run: each `*.sh` in `$ERRANDS_SCRIPTS` (default `$OPS`) with a `# NEEDS-BEN: why` line and no `.log` beside
 it yet.
 
+## Machines and connectors
+
+**Machines** come from `~/.config/decide/machines`, one `name ssh-target` per line (`#` comments). Without that file,
+decide asks the connectors (herdr knows its machines), and without those it looks at this machine only. Question and
+errand files are read over ssh.
+
+**Agents** are reached through connectors: executables named `decide-connector-NAME` on PATH, run on the agent's own
+machine. Each question file records the connector of the agent that asked. Two ship in `connectors/`:
+
+- **herdr**: agents and their state from herdr; answers by herdr's prompt and keys; `o` focuses the pane, and
+  herdr-queues' jump switches the herdr window to another machine.
+- **tmux**: panes whose command is an agent (`DECIDE_TMUX_AGENTS`, default `claude codex pi gemini`). tmux knows no
+  agent state, so a question shows until it is answered. Prompts are submitted with `DECIDE_TMUX_SUBMIT` (default
+  `Enter`; `M-Enter` if Enter is a newline in your agent). `o` switches to the pane on this machine; for another it
+  says how to get there.
+
+A connector answers seven commands; `connectors/decide-connector-herdr` documents them. Write one for another
+multiplexer or agent host in any language and put it on PATH.
+
 ## Install
 
 ```
 git clone https://github.com/Benjmhart/herdr-decide && ln -s "$PWD/herdr-decide/decide.py" ~/.local/bin/decide
 ln -s "$PWD/herdr-decide/errands.py" ~/.local/bin/errands
+ln -s "$PWD"/herdr-decide/connectors/decide-connector-* ~/.local/bin/   # or only the ones you use
 decide hooks      # optional: AskUserQuestion questions too (Claude Code sessions pick it up when they restart)
 ```
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""decide: every agent's pending decision, on every machine herdr reaches, answered from one screen.
+"""decide: every agent's pending decision, on every machine you reach, answered from one screen.
 
   decide              the screen: each question in turn, Claude Code question-tool style; o jumps to the agent's chat
   decide ask          an agent: its question for you, JSON on stdin (decide schema shows the format)
@@ -9,7 +9,9 @@
   decide pre|post     run by those hooks
 
 decide reads no screen and runs no model: it shows only the question files agents write (one per pane, in
-~/.local/state/decide/). Standard library only.
+~/.local/state/decide/). Machines: ~/.config/decide/machines ("name ssh-target" per line), else what the connectors
+know. Agents: through connectors, executables named decide-connector-NAME on PATH (herdr and tmux ship here; the
+interface is in connectors/decide-connector-herdr). Standard library only.
 """
 import glob, json, os, re, shlex, socket, subprocess, sys, textwrap, time
 from concurrent.futures import ThreadPoolExecutor
@@ -20,69 +22,75 @@ except ImportError:  # Windows: py -m pip install windows-curses
 
 HOST = socket.gethostname().split(".")[0]
 STATE_ROOT = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
-HERDR = os.environ.get("HERDR_BIN_PATH") or "herdr"
+SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
+MACHINES_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "decide", "machines")
+PREFIX = "decide-connector-"
 
 
-def herdr(machine, *args, timeout=5):
-    cmd = [HERDR] + (["--machine", machine] if machine else []) + list(args)
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+# --- the registry: machines from a file, agents through connectors (Ben 2026-12-05: decide needs no herdr) ---------
+# A connector is any executable named decide-connector-NAME on PATH (connectors/decide-connector-herdr describes the
+# interface). decide runs it on the agent's own machine, over ssh for another.
+def connectors():
+    """The connectors on this machine's PATH, herdr first (the one an old question file without "via" used)."""
+    found = {f[len(PREFIX):] for d in os.environ.get("PATH", "").split(os.pathsep) if os.path.isdir(d)
+             for f in os.listdir(d) if f.startswith(PREFIX) and os.access(os.path.join(d, f), os.X_OK)}
+    return sorted(found, key=lambda c: (c != "herdr", c))
+
+
+def connect(m, ms, via, *args, timeout=15):
+    """Run connector `via` with args on machine m ("" here); its stdout. RuntimeError when it fails."""
+    cmd = [PREFIX + via, *args]
+    if m:
+        cmd = SSH + [ms[m][1], 'PATH="$HOME/.local/bin:$PATH" ' + shlex.join(cmd)]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
     if r.returncode:
-        raise RuntimeError(f"{' '.join(cmd[1:])}: {r.stderr.strip() or r.stdout.strip()}")
+        raise RuntimeError(r.stderr.strip() or f"{PREFIX}{via} {args[0]} failed")
     return r.stdout
 
 
 def machines():
-    """{label: (name shown, ssh target)}: this server ("") and every enabled machine herdr knows."""
+    """{label: (name shown, ssh target)}: this machine ("") and the others, from the machines file (one "name
+    ssh-target" per line, # comments) or, without one, from the connectors that know machines (herdr's list)."""
     out = {"": (HOST, None)}
     try:
-        for ln in herdr(None, "machine", "list").splitlines():
-            f = ln.split("\t")
-            if len(f) >= 5 and f[4] == "enabled":
-                out[f[1]] = (f[1], f[2])
-    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        for ln in open(MACHINES_FILE, encoding="utf-8"):
+            f = ln.split("#")[0].split()
+            if len(f) >= 2 and f[0] != HOST:
+                out[f[0]] = (f[0], f[1])
+        return out
+    except OSError:
         pass
+    for c in connectors():
+        try:
+            for x in json.loads(connect("", out, c, "machines", timeout=10)):
+                if x["name"] != HOST:
+                    out.setdefault(x["name"], (x["name"], x["ssh"]))
+        except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+            pass
     return out
 
 
-def real(agents):
-    """herdr's agents without herdr-queues' heading entries."""
-    return [a for a in agents if not (a.get("tokens") or {}).get("queues_heading_for")]
-
-
-def boxed(machine, pane):
-    """Text typed in a Claude agent's box and not sent: herdr's agent prompt left it there (Enter was a newline)."""
-    try:
-        t = herdr(machine, "agent", "read", pane, "--source", "visible", timeout=4).splitlines()
-    except (RuntimeError, OSError, subprocess.TimeoutExpired):
-        return False
-    r = [i for i, ln in enumerate(t) if ln.lstrip().startswith("─")]
-    return len(r) >= 2 and any(ln.strip().removeprefix("❯").strip() for ln in t[r[-2] + 1:r[-1]])
-
-
-def submit(machine, pane, text):
-    """herdr's agent prompt types the text and Enter. Where Enter is a newline (alt+enter submits) the text is still
-    in the box a second later, and alt+enter sends it."""
-    herdr(machine, "agent", "prompt", pane, text, timeout=10)
-    for _ in range(3):
-        time.sleep(1)
-        if not boxed(machine, pane):
-            return
-        herdr(machine, "agent", "send-keys", pane, "alt+enter")
-
-
-def jump(machine, pane):
-    """To the agent's chat: herdr-queues' jump switches the herdr window to another machine as well; without it, the
-    pane is focused on its own server."""
-    if machine:
+def whoami():
+    """(connector, agent id) of the agent this process runs in, or (None, None)."""
+    for c in connectors():
         try:
-            if subprocess.run(["herdr-queues", "jump", machine, pane], capture_output=True, timeout=20).returncode == 0:
-                return
-        except (OSError, subprocess.TimeoutExpired):
+            return c, connect("", {}, c, "whoami", timeout=5).strip()
+        except (RuntimeError, OSError, subprocess.TimeoutExpired):
             pass
+    return None, None
+
+
+def submit(machine, pane, text, via="herdr", ms=None):
+    """Send text to the agent as a prompt."""
+    connect(machine, ms or {}, via, "prompt", pane, text, timeout=20)
+
+
+def jump(machine, pane, via="herdr"):
+    """Show the agent's chat: the connector runs here and knows how to reach the other machine. Its message, if any."""
     try:
-        herdr(machine, "agent", "focus", pane)
-    except (RuntimeError, OSError, subprocess.TimeoutExpired):
-        pass
+        return connect("", {}, via, "jump", machine, pane, timeout=25).strip()
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+        return str(e)
 
 
 ARROWS = {"A": "up", "B": "down", "C": "right", "D": "left"}
@@ -213,9 +221,9 @@ def git_repo(cwd):
         return os.path.basename(cwd)
 
 
-def decide_write(d, pane, source):
+def decide_write(d, pane, source, via="herdr"):
     d = dict(d, source=source, id=os.urandom(4).hex(), asked_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-             agent={"repo": d.get("repo") or git_repo(os.getcwd()), "machine": HOST, "pane": pane})
+             agent={"repo": d.get("repo") or git_repo(os.getcwd()), "machine": HOST, "pane": pane, "via": via})
     os.makedirs(DECIDE_DIR, exist_ok=True)
     f = decide_file(pane)
     with open(f + ".tmp", "w", encoding="utf-8") as fh:
@@ -226,9 +234,10 @@ def decide_write(d, pane, source):
 
 def decide_ask(text):
     """`decide ask`: validate the agent's JSON and write its pane's question file. A message, or exit 1 with why."""
-    pane = os.environ.get("HERDR_PANE_ID")
+    via, pane = whoami()
     if not pane:
-        sys.exit("decide ask: run it from an agent in a herdr pane (no HERDR_PANE_ID)")
+        sys.exit(f"decide ask: no connector here knows this agent (connectors on PATH: {', '.join(connectors()) or 'none'};"
+                 " run it from an agent in herdr or tmux)")
     try:
         d = json.loads(text)
     except ValueError as e:
@@ -236,7 +245,7 @@ def decide_ask(text):
     why = decide_valid(d)
     if why:
         sys.exit(f"decide ask: {why}\n\n{DECIDE_SCHEMA}")
-    decide_write(d, pane, "ask")
+    decide_write(d, pane, "ask", via)
     return ("decide ask: written. Now write the same question out in full in your reply (context, options with their "
             "tradeoffs, your recommendation) so Ben can answer in your chat, and end your turn. His answer arrives "
             "as a prompt. If he answers in the chat, or the question no longer matters, run `decide done`.")
@@ -247,7 +256,9 @@ def decide_hook(when):
     context: AskUserQuestion has none); PostToolUse on it, and any prompt, removes a selector's file. A `decide ask`
     file stays through prompts: a /loop wakeup, an inbox notice or herdr-queues' nudge is a prompt too, and deleted
     castiron's question twice before Ben saw it (2026-12-04). decide removes it with the answer; `decide done` too."""
-    pane = os.environ.get("HERDR_PANE_ID")
+    if when != "pre" and not glob.glob(os.path.join(DECIDE_DIR, "*.json")):
+        return   # the usual case on every prompt: no question waiting here, no connector started
+    via, pane = whoami()
     if not pane:
         return
     if when == "pre":
@@ -260,7 +271,7 @@ def decide_hook(when):
                             "recommended": o.get("label", "").endswith("(Recommended)")} for o in q.get("options") or []]}
               for q in ti.get("questions") or []]
         if qs:
-            decide_write({"task": {}, "context": "", "questions": qs}, pane, "selector")
+            decide_write({"task": {}, "context": "", "questions": qs}, pane, "selector", via)
     else:
         try:
             ev = json.load(sys.stdin).get("hook_event_name", "")
@@ -313,16 +324,19 @@ def decide_remove(m, ms, pane):
                    capture_output=True, timeout=15, stdin=subprocess.DEVNULL)
 
 
-def agents_on(m, ms):
-    try:
-        ags = real(json.loads(herdr(m, "agent", "list", timeout=5))["result"]["agents"])
-        ws = {w["workspace_id"]: w.get("label") or w["workspace_id"]
-              for w in json.loads(herdr(m, "workspace", "list", timeout=5))["result"]["workspaces"]}
-    except (RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired):
-        return []
-    for a in ags:
-        a.update(machine=m, host=ms[m][0], workspace=ws.get(a.get("workspace_id"), a.get("workspace_id")))
-    return ags
+def agents_on(m, ms, via=None):
+    """The agents on machine m from every connector here (or just `via`), in decide's own terms."""
+    out = []
+    for c in [via] if via else connectors():
+        try:
+            ags = json.loads(connect(m, ms, c, "agents"))
+        except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired):
+            continue
+        out += [{"pane_id": a["id"], "workspace": a.get("name") or a["id"], "agent": a.get("agent"),
+                 "agent_status": a.get("state") or "unknown", "state_change_seq": a.get("seq"),
+                 "asked_in_prose": bool(a.get("asked_in_prose")), "via": c, "machine": m, "host": ms[m][0]}
+                for a in ags if isinstance(a, dict) and a.get("id")]
+    return out
 
 
 def gather(m, ms, asked):
@@ -333,15 +347,15 @@ def gather(m, ms, asked):
     out = []
     for a in ags:
         d, st, p = files.get(a["pane_id"]), a.get("agent_status"), a["pane_id"]
-        if d and (d.get("source") != "selector" or st == "blocked"):
+        if d and (d.get("source") != "selector" or st in ("blocked", "unknown")):   # unknown: a connector without state
             out.append((a, d, ""))
         elif st == "blocked":
             out.append((a, None, "blocked on something that is no decide question"))
-        elif (a.get("tokens") or {}).get("queues_asks") and a.get("agent") == "claude":
+        elif a.get("asked_in_prose"):
             k = f"{a['host']}/{p}/{a.get('state_change_seq')}"
             if k not in asked:
                 try:
-                    submit(m, p, DECIDE_ASK)
+                    submit(m, p, DECIDE_ASK, a["via"], ms)
                     asked.add(k)
                 except (RuntimeError, OSError, subprocess.TimeoutExpired):
                     continue
@@ -387,23 +401,22 @@ def decide_send(a, d, answers, ms):
     now = {x.get("agent", {}).get("pane"): x for x in decide_files(m, ms)}.get(p)
     if not now or now.get("id") != d.get("id"):
         return "its question changed or went since: not sent"
-    cur = next((x for x in agents_on(m, ms) if x["pane_id"] == p), None)
+    cur = next((x for x in agents_on(m, ms, a["via"]) if x["pane_id"] == p), None)
     if not cur:
         return "the agent is gone: not sent"
     said, seq = answer_text(d, answers), cur.get("state_change_seq")
     if d.get("source") == "selector":
-        if cur.get("agent_status") != "blocked":
+        if cur.get("agent_status") not in ("blocked", "unknown"):
             return "its question is no longer open: not sent"
         for kind, v in selector_keys(d, answers):
-            herdr(m, "pane", "send-text" if kind == "text" else "send-keys", p, v, timeout=5)
-            time.sleep(0.4)
+            connect(m, ms, a["via"], kind, p, v)
     else:
-        submit(m, p, "[decide] Ben's answer" + (f" ({d['task']['id']})" if d.get("task", {}).get("id") else "") + ":\n"
+        submit(m, p, via=a["via"], ms=ms, text="[decide] Ben's answer" + (f" ({d['task']['id']})" if d.get("task", {}).get("id") else "") + ":\n"
                + "\n".join(said))
     decide_remove(m, ms, p)
     for _ in range(12):
         time.sleep(0.5)
-        x = next((x for x in agents_on(m, ms) if x["pane_id"] == p), None)
+        x = next((x for x in agents_on(m, ms, a["via"]) if x["pane_id"] == p), None)
         if x and (x.get("state_change_seq") != seq or x.get("agent_status") == "working"):
             return "; ".join(said) + ": sent, the agent took it"
     return "; ".join(said) + ": sent (the agent hasn't started yet)"
@@ -570,9 +583,9 @@ def decide_ui(scr, ms):
                         cid=ident(a, d, note))
                 if r is None:
                     return log
-                if r[0] == "open":
-                    jump(a["machine"], a["pane_id"])
-                log.append(f"{who}: " + {"open": "opened", "skip": "skipped", "gone": "no longer waiting"}[r[0]])
+                said = jump(a["machine"], a["pane_id"], a["via"]) if r[0] == "open" else ""
+                log.append(f"{who}: " + {"open": "opened", "skip": "skipped", "gone": "no longer waiting"}[r[0]]
+                           + (f" ({said})" if said else ""))
                 continue
             t = d.get("task") or {}
             head = [((f"[{t.get('id')}] {t.get('title')}  ·  " if t.get("id") else "") + who, curses.A_BOLD)]
@@ -598,9 +611,9 @@ def decide_ui(scr, ms):
                     text = prompt(scr, "Your answer: ")
                     r = ("typed", text) if text else ("skip", None)
                 if r[0] in ("open", "skip", "gone"):
-                    if r[0] == "open":
-                        jump(a["machine"], a["pane_id"])
-                    log.append(f"{who}: " + {"open": "opened", "skip": "skipped", "gone": "question withdrawn"}[r[0]])
+                    said = jump(a["machine"], a["pane_id"], a["via"]) if r[0] == "open" else ""
+                    log.append(f"{who}: " + {"open": "opened", "skip": "skipped", "gone": "question withdrawn"}[r[0]]
+                               + (f" ({said})" if said else ""))
                     answers = None
                     break
                 answers.append(("pick", r[1][0]) if r[0] == "opt" else r)
@@ -625,8 +638,11 @@ def decide():
 
 # The hook commands run `decide` from PATH (installed by your setup, as herdr-queues is): a checkout's path changes on
 # every upgrade. "post" starts Python only when this pane has a question file.
-HOOK = {"pre": '[ -n "$HERDR_PANE_ID" ] && command -v decide >/dev/null && decide pre; true',
-        "post": '[ -e "${XDG_STATE_HOME:-$HOME/.local/state}/decide/$(printf %s "$HERDR_PANE_ID" | tr : _).json" ] && decide post; true'}
+HOOK = {"pre": 'command -v decide >/dev/null && decide pre; true',
+        "post": '[ -n "$(ls "${XDG_STATE_HOME:-$HOME/.local/state}/decide/" 2>/dev/null)" ] && decide post; true'}
+# 0.1-0.3's herdr-only commands: still decide's own, so `decide hooks` replaces them
+OLD_HOOKS = {'[ -n "$HERDR_PANE_ID" ] && command -v decide >/dev/null && decide pre; true',
+             '[ -e "${XDG_STATE_HOME:-$HOME/.local/state}/decide/$(printf %s "$HERDR_PANE_ID" | tr : _).json" ] && decide post; true'}
 HOOK_EVENTS = [("PreToolUse", "AskUserQuestion", "pre"), ("PostToolUse", "AskUserQuestion", "post"),
                ("PostToolUseFailure", "AskUserQuestion", "post"), ("UserPromptSubmit", None, "post")]
 
@@ -634,7 +650,7 @@ HOOK_EVENTS = [("PreToolUse", "AskUserQuestion", "pre"), ("PostToolUse", "AskUse
 def install_hooks(settings, remove=False):
     """Claude settings with decide's hooks added (or removed), others untouched; idempotent."""
     hooks = settings.setdefault("hooks", {})
-    mine = lambda h: (h.get("command") or "") in HOOK.values()
+    mine = lambda h: (h.get("command") or "") in set(HOOK.values()) | OLD_HOOKS
     for ev in list(hooks):
         for m in hooks[ev]:
             m["hooks"] = [h for h in m.get("hooks", []) if not mine(h)]
@@ -660,7 +676,7 @@ def main(args):
         decide_hook(cmd)
     elif cmd == "done":
         try:
-            os.remove(decide_file(os.environ.get("HERDR_PANE_ID", "")))
+            os.remove(decide_file(whoami()[1] or ""))
             print("decide done: your question is removed")
         except OSError:
             print("decide done: no question was waiting")
