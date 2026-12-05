@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "mcp__(claude-in-chrome|playwright|plugin_playwright_playwright)__.*",
+        "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/tabs.py\" hook", "timeout": 10 }]
+      }
+    ]
+  }
+}

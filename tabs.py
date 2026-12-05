@@ -1,20 +1,30 @@
 #!/usr/bin/env python3
 """tabs: which browser tab an agent needs you on, and which tabs belong to which agent (decide's and errands' sibling).
 
-  tabs [list]                      every tab of every browser: its number, title, URL, owner, idle time, 👉 if flagged
-  tabs open [--browser NAME] URL   an agent: open a tab (the first browser by default) and claim it; prints its id
-  tabs claim TAB [--browser NAME]  an agent: an open tab is yours (TAB may also be part of its URL)
+  tabs [list]                      every tab of every browser: its number, title, URL, owner, task, idle time, 👉
+  tabs mine                        only this agent's tabs
+  tabs check [NAME]                the browser answers and its sentinel tab is open (exit 1 and why, otherwise)
+  tabs use [--browser NAME] --task ID [--for TEXT] URL
+                                   an agent: its tab for this work task and purpose (else the task's tab at URL),
+                                   untouched; or a new one at URL. Prints the tab id. The way to get a tab.
+  tabs open [--browser NAME] [--task ID] [--for TEXT] URL   open a tab and claim it; prints its id
+  tabs claim TAB [--browser NAME] [--task ID] [--for TEXT]  an agent: an open tab is yours (TAB may be part of its URL)
   tabs look TAB REASON             an agent: point the human at it (👉 here, and an errand at this machine)
   tabs front TAB                   bring it to the front of its browser
   tabs keep TAB                    still needed: idle time starts again, a sweep's question is answered
   tabs close TAB                   close it.   tabs release TAB: forget its owner; the tab stays, yours now
+  tabs close --task ID             close all of this agent's tabs for that task (the task is done)
+  tabs hook                        Claude Code PreToolUse hook on browser tools (the plugin's): once per session, an
+                                   agent that owns no tab is told to claim one with `tabs use`. Never blocks.
   tabs sweep [--dry-run] [--days N]   ask about owned tabs idle N days (default 3) or whose agent is gone; close
                                    those still untouched 24 h after. Run it hourly (cron, a systemd timer).
 
 TAB is a number from `tabs` (this run's list) or the tab's id (its first 4+ characters). Browsers come from
-~/.config/decide/browsers, one "name port" per line: Chromium-family browsers started with
---remote-debugging-port=PORT on this machine, reached on 127.0.0.1 over the DevTools HTTP endpoints. Owners are
-kept in ~/.local/state/tabs/owners.json. Standard library only.
+~/.config/decide/browsers, one "name port [sentinel title]" per line: Chromium-family browsers started with
+--remote-debugging-port=PORT on this machine, reached on 127.0.0.1 over the DevTools HTTP endpoints. The sentinel is
+the title (or its start) of a tab the browser's own start script opens to mark which profile it is: without that tab
+the browser was started some other way, and nothing opens, claims, closes or activates a tab in it. Owners are kept
+in ~/.local/state/tabs/owners.json. Standard library only.
 """
 import contextlib, json, os, sys, time, urllib.error, urllib.parse, urllib.request
 try:
@@ -30,14 +40,14 @@ FILE = os.path.join(DIR, "owners.json")
 DAY = 86400
 ASK = ("[tabs] Your tab '{title}' ({url}) in {browser} has been idle {days} days: `tabs keep {id}` to keep it, "
        "`tabs close {id}` to close it now; otherwise it closes in 24 h.")
-HOWTO = ('tabs front N brings one to the front. An agent: tabs open URL, tabs claim N, tabs look N "why", '
-         'tabs keep|close|release N.')
+HOWTO = ('tabs front N brings one to the front. An agent: tabs check, tabs use --task ID [--for TEXT] URL, '
+         'tabs look N "why", tabs keep|close|release N, tabs close --task ID.')
 
 
 def browsers():
-    """[(name, port)] from the browsers file, in its order."""
+    """[(name, port, sentinel or None)] from the browsers file, in its order."""
     try:
-        out = [(f[0], int(f[1])) for ln in open(BROWSERS_FILE, encoding="utf-8")
+        out = [(f[0], int(f[1]), " ".join(f[2:]) or None) for ln in open(BROWSERS_FILE, encoding="utf-8")
                if len(f := ln.split("#")[0].split()) >= 2 and f[1].isdigit()]
     except OSError:
         out = []
@@ -60,6 +70,28 @@ def pages(port):
         return [t for t in json.loads(cdp(port, "/json/list")) if t.get("type") == "page"]
     except (OSError, ValueError):
         return None
+
+
+def is_sentinel(p, sent):
+    return bool(sent) and " ".join(p["title"].split()).startswith(sent)
+
+
+def problem(b, port, sent, ps):
+    """Why an agent must not use this browser now, or None: it doesn't answer, or its sentinel tab is missing."""
+    if ps is None:
+        return f"{b} (port {port}) does not answer"
+    if sent and not any(is_sentinel(p, sent) for p in ps):
+        return (f"{b} (port {port}) has no tab titled '{sent}': it was started some other way. Check it, don't "
+                "guess, and don't open the sentinel yourself.")
+    return None
+
+
+def guard(b, bs, live):
+    """Exit when the browser may not be used (see problem)."""
+    if b not in bs:
+        sys.exit(f"tabs: no browser {b} in {BROWSERS_FILE}")
+    if why := problem(b, bs[b][0], bs[b][1], live[b]):
+        sys.exit("tabs: " + why)
 
 
 def sync(st, live, now):
@@ -94,10 +126,10 @@ def state(save=True):
             st = json.load(open(FILE, encoding="utf-8"))
         except (OSError, ValueError):
             st = []
-        bs = browsers()
-        live = {b: pages(p) for b, p in bs}
+        bs = {b: (p, s) for b, p, s in browsers()}
+        live = {b: pages(p) for b, (p, s) in bs.items()}
         sync(st, live, time.time())
-        yield dict(bs), live, st
+        yield bs, live, st
         if save:
             with open(FILE + ".tmp", "w", encoding="utf-8") as fh:
                 json.dump(st, fh, ensure_ascii=False, indent=1)
@@ -138,20 +170,46 @@ def owned(st, b, p):
     return e
 
 
-def claim(st, b, p):
-    """Make the tab this agent's (again)."""
+def me():
+    """This agent as an owner."""
     via, pane = whoami()
+    return {"via": via, "pane": pane, "repo": git_repo(os.getcwd()), "machine": HOST}
+
+
+def mine(e, i):
+    """Whether entry e belongs to owner i (pane, machine and repo: a session without a pane is its repo)."""
+    return all(e["owner"].get(k) == i[k] for k in ("pane", "machine", "repo"))
+
+
+def claim(st, b, p, owner, task=None, purpose=None):
+    """Make the tab this agent's (again), for a work task when given. One task may own several tabs."""
     e = entry(st, b, p)
     if not e:
         e = {"browser": b, "id": p["id"], "opened": time.time(), "look": None}
         st.append(e)
-    e.update(url=p["url"], title=p["title"], touched=time.time(), asked_at=None,
-             owner={"via": via, "pane": pane, "repo": git_repo(os.getcwd()), "machine": HOST})
+    e.update(url=p["url"], title=p["title"], touched=time.time(), asked_at=None, owner=owner)
+    if task:
+        e.update(task=task, purpose=purpose)
     return e
 
 
+def new_tab(b, bs, live, st, url, owner, task=None, purpose=None):
+    """Open url in browser b (its sentinel checked) and claim it; its id."""
+    guard(b, bs, live)
+    q = "/json/new?" + urllib.parse.quote(url, safe="")
+    try:
+        p = json.loads(cdp(bs[b][0], q, "PUT"))
+    except urllib.error.HTTPError:   # older Chrome: GET only
+        p = json.loads(cdp(bs[b][0], q))
+    claim(st, b, dict(p, title=p.get("title", ""), url=p.get("url") or url), owner, task, purpose)
+    return p["id"]
+
+
 def who(e):
-    return f"the {e['owner'].get('repo')} agent on {e['owner'].get('machine')}" if e else "yours"
+    if not e:
+        return "yours"
+    task = f", task {e['task']}" + (f" ({e['purpose']})" if e.get("purpose") else "") if e.get("task") else ""
+    return f"the {e['owner'].get('repo')} agent on {e['owner'].get('machine')}{task}"
 
 
 def ago(t):
@@ -163,14 +221,20 @@ def short(s, n=90):
     return s if len(s) <= n else s[:n - 1] + "…"
 
 
-def show():
+def show(only=None):
+    """The list; only=an owner: just that agent's tabs (numbers stay those of the full list)."""
     with state() as (bs, live, st):
         n = 0
         for b, ps in live.items():
-            print(f"\n== {b} (port {bs[b]})" + ("  unreachable" if ps is None else "" if ps else "  no tabs"))
+            port, sent = bs[b]
+            mark = "" if not sent or ps is None else "  ✓ sentinel" if not problem(b, port, sent, ps) else \
+                f"  ✗ sentinel '{sent}' missing: started some other way, check it"
+            print(f"\n== {b} (port {port})" + ("  unreachable" if ps is None else "" if ps else "  no tabs") + mark)
             for p in ps or []:
                 n += 1
                 e = entry(st, b, p)
+                if only and not (e and mine(e, only)):
+                    continue
                 print(f"{n:>3}. {'👉 ' if e and e['look'] else ''}{short(p['title'] or '(no title)', 80)}")
                 print(f"       {short(p['url'])}")
                 print(f"       {who(e)}" + (f", touched {ago(e['touched'])} ago" if e else "") + f"  [{p['id'][:8]}]")
@@ -179,16 +243,29 @@ def show():
         print("\n" + HOWTO)
 
 
+def check(name=None):
+    """Read-only: each browser (or one) answers and shows its sentinel. Exit 1 when one doesn't."""
+    bs = [x for x in browsers() if not name or x[0] == name] or sys.exit(f"tabs: no browser {name} in {BROWSERS_FILE}")
+    out = [(why := problem(b, port, sent, pages(port))) and "✗ " + why or
+           f"✓ {b} (port {port}): " + (f"sentinel '{sent}' open" if sent else "answers (no sentinel set)")
+           for b, port, sent in bs]
+    if any(x.startswith("✗") for x in out):
+        sys.exit("\n".join(out))   # exit 1, the reasons on stderr
+    print("\n".join(out))
+
+
 def front_tab(browser, tid, url=None):
     """Bring a tab to the front; by URL when its id changed (a restart). What happened, as text (errands shows it)."""
     with state() as (bs, live, st):
         ps = live.get(browser)
-        if ps is None:
-            return f"{browser} can't be reached" if browser in bs else f"no browser {browser} in {BROWSERS_FILE}"
+        if browser not in bs:
+            return f"no browser {browser} in {BROWSERS_FILE}"
+        if why := problem(browser, *bs[browser], ps):
+            return why
         p = next((p for p in ps if p["id"] == tid), None) or next((p for p in ps if url and p["url"] == url), None)
         if not p:
             return "the tab is closed"
-        cdp(bs[browser], "/json/activate/" + p["id"])
+        cdp(bs[browser][0], "/json/activate/" + p["id"])
         return f"'{p['title']}' is in front in {browser}"
 
 
@@ -234,8 +311,10 @@ def sweep(dry, days):
     now = time.time()
     with state(save=not dry) as (bs, live, st):
         for e in list(st):
-            if live.get(e["browser"]) is None:
-                continue
+            b = e["browser"]
+            if b not in bs or problem(b, *bs[b], live[b]) or \
+                    any(p["id"] == e["id"] and is_sentinel(p, bs[b][1]) for p in live[b]):
+                continue   # unreachable, not the browser it should be, or its label tab: leave it alone
             if e.get("asked_at") and e["touched"] > e["asked_at"]:
                 e["asked_at"] = None   # used since we asked: the question is answered
             name = f"'{short(e['title'], 60)}' in {e['browser']}"
@@ -244,7 +323,7 @@ def sweep(dry, days):
                     print(f"{'would close' if dry else 'closed'} {name} ({who(e)}): untouched 24 h after the question")
                     if not dry:
                         with contextlib.suppress(OSError):
-                            cdp(bs[e["browser"]], "/json/close/" + e["id"])
+                            cdp(bs[b][0], "/json/close/" + e["id"])
                         forget(st, e)
                 continue
             idle = int((now - e["touched"]) // DAY)
@@ -268,6 +347,33 @@ def sweep(dry, days):
             if not dry:
                 e["asked_at"] = now
 
+REMIND = ("[tabs] You own no browser tab yet. Before you drive a browser: `tabs check` (is it the right profile?), "
+          "then `tabs use --browser NAME --task <your work task> --for <what this tab is for> URL` and work in the tab "
+          "it prints; `tabs close --task <task>` when the task is done. Never close a tab you don't own. The "
+          "agent-decide skill working-with-your-human has the whole workflow.")
+
+
+def hook():
+    """PreToolUse on browser tools: the reminder above, once per session, only to an agent that owns no tab. Any
+    failure stays silent: a hook must never stand between the agent and its browser."""
+    with contextlib.suppress(Exception):
+        sid = str(json.load(sys.stdin).get("session_id") or "none").replace(os.sep, "_")
+        d = os.path.join(DIR, "reminded")
+        os.makedirs(d, exist_ok=True)
+        for f in os.listdir(d):   # one empty file per session; a week is plenty
+            if time.time() - os.path.getmtime(os.path.join(d, f)) > 7 * DAY:
+                os.remove(os.path.join(d, f))
+        if os.path.exists(os.path.join(d, sid)):
+            return
+        open(os.path.join(d, sid), "w").close()
+        try:
+            st = json.load(open(FILE, encoding="utf-8"))
+        except (OSError, ValueError):
+            st = []
+        i = me()
+        if not any(mine(e, i) for e in st):
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": REMIND}}))
+
 
 def main(a):
     def opt(name, default=None):
@@ -277,25 +383,44 @@ def main(a):
             del a[i:i + 2]
             return v
         return default
-    browser, days, dry = opt("--browser"), opt("--days", "3"), "--dry-run" in a
+    browser, days, task, purpose = opt("--browser"), opt("--days", "3"), opt("--task"), opt("--for")
+    dry = "--dry-run" in a
     a = [x for x in a if x != "--dry-run"]
     cmd = a[0] if a else "list"
+    if cmd == "hook":
+        return hook()
     if cmd == "list" and len(a) <= 1:
         return show()
+    if cmd == "mine" and len(a) == 1:
+        return show(me())
+    if cmd == "check" and len(a) <= 2:
+        return check(a[1] if len(a) > 1 else None)
     if cmd == "sweep" and len(a) == 1 and days.isdigit():
         return sweep(dry, int(days))
-    if cmd == "open" and len(a) == 2:
-        bs = browsers()
-        b = browser or bs[0][0]
-        port = dict(bs).get(b) or sys.exit(f"tabs: no browser {b} in {BROWSERS_FILE}")
-        q = "/json/new?" + urllib.parse.quote(a[1], safe="")
-        try:
-            p = json.loads(cdp(port, q, "PUT"))
-        except urllib.error.HTTPError:   # older Chrome: GET only
-            p = json.loads(cdp(port, q))
+    if cmd in ("open", "use") and len(a) == 2 and (task or cmd == "open"):
         with state() as (bs, live, st):
-            claim(st, b, dict(p, title=p.get("title", ""), url=p.get("url") or a[1]))
-        return print(p["id"])
+            b, i = browser or next(iter(bs)), me()
+            if cmd == "use":
+                ts = [e for e in st if e["browser"] == b and e.get("task") == task and mine(e, i)]
+                e = next((e for e in ts if e.get("purpose") == purpose), None) or \
+                    next((e for e in ts if e["url"] == a[1]), None)
+                if e:
+                    guard(b, bs, live)
+                    e["touched"] = time.time()
+                    return print(e["id"])
+            return print(new_tab(b, bs, live, st, a[1], i, task, purpose))
+    if cmd == "close" and len(a) == 1 and task:
+        with state() as (bs, live, st):
+            i = me()
+            ts = [e for e in st if e.get("task") == task and mine(e, i)]
+            for b in {e["browser"] for e in ts}:
+                guard(b, bs, live)
+            for e in ts:
+                with contextlib.suppress(OSError):
+                    cdp(bs[e["browser"]][0], "/json/close/" + e["id"])
+                forget(st, e)
+                print(f"closed '{e['title']}' in {e['browser']}")
+        return print(f"task {task}: {len(ts)} tab(s) closed")
     if cmd == "front" and len(a) == 2:
         with state(save=False) as (bs, live, st):
             b, p = find(a[1], live)
@@ -304,8 +429,12 @@ def main(a):
         sys.exit(__doc__)
     with state() as (bs, live, st):
         b, p = find(a[1], live, browser, url_ok=cmd == "claim")
+        if cmd in ("claim", "close"):
+            guard(b, bs, live)
+            if is_sentinel(p, bs[b][1]):
+                sys.exit(f"tabs: '{p['title']}' is {b}'s sentinel, the label that says which browser it is: leave it")
         if cmd == "claim":
-            claim(st, b, p)
+            claim(st, b, p, me(), task, purpose)
             return print(f"claimed '{p['title']}' in {b} [{p['id'][:8]}]")
         e = owned(st, b, p)
         if cmd == "look":
@@ -318,7 +447,7 @@ def main(a):
             e.update(touched=time.time(), asked_at=None)
             return print(f"kept '{p['title']}' in {b}")
         if cmd == "close":
-            cdp(bs[b], "/json/close/" + p["id"])
+            cdp(bs[b][0], "/json/close/" + p["id"])
         forget(st, e)
         print(f"{'closed' if cmd == 'close' else 'released'} '{p['title']}' in {b}")
 

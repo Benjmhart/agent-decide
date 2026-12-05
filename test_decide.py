@@ -232,6 +232,67 @@ try:
     TABS[0]["title"] = "Mail (3)"; assert run("sweep", "--days", "0") == "" and len(TABS) == 1
     run("open", "https://example.com/y"); run("look", "2", "here")
     assert "closed" in run("close", "2") and len(TABS) == 1 and owners() == [] and not os.listdir(e.DIR)
+
+    # sentinels (Ben 2026-12-05): a third field names the tab that marks the profile; without it nothing is touched
+    def refused(*a):
+        try:
+            run(*a)
+        except SystemExit as x:
+            return str(x.code)
+        raise AssertionError(f"not refused: {a}")
+    open(t.BROWSERS_FILE, "w").write(f"work {srv.server_port} Profile:  WORK browser   # the label tab\nother 1\n")
+    assert t.browsers()[0] == ("work", srv.server_port, "Profile: WORK browser")
+    assert "started some other way" in refused("check", "work") and "does not answer" in refused("check")
+    assert "started some other way" in refused("use", "--task", "story 3.2", "https://x.example/")
+    assert "started some other way" in refused("claim", "mail.example") and "started some other way" in refused("open", "https://x.example/")
+    assert "✗ sentinel 'Profile: WORK browser' missing" in run("list") and len(TABS) == 1
+    mail = TABS[0]["id"]
+    TABS.insert(0, {"id": "SENT0001", "type": "page", "url": "file:///label.html", "title": "Profile: WORK browser (do not close)"})
+    assert "✓ work" in run("check", "work") and "sentinel 'Profile: WORK browser' open" in run("check", "work")
+    assert "✓ sentinel" in run("list")
+    assert "sentinel" in refused("claim", "label.html") and "sentinel" in refused("close", "SENT0001") and len(TABS) == 2
+    # work tasks own tabs: use reuses the task's tab for the same purpose (or URL), opens one for a new purpose
+    t1 = run("use", "--task", "story 3.2", "--for", "sign-in", "https://x.example/login").strip()
+    TABS[-1]["url"] = "https://x.example/home"   # the agent signed in and moved on
+    assert run("use", "--task", "story 3.2", "--for", "sign-in", "https://x.example/login").strip() == t1 and len(TABS) == 3
+    t2 = run("use", "--browser", "work", "--task", "story 3.2", "--for", "the PR", "https://x.example/pr/1").strip()
+    assert t2 != t1 and len(TABS) == 4
+    assert run("use", "--task", "story 3.2", "https://x.example/pr/1").strip() == t2 and len(TABS) == 4   # by URL
+    t3 = run("open", "--task", "fleet 64", "https://y.example/").strip()
+    o = {x["id"]: x for x in owners()}
+    assert (o[t1]["task"], o[t1]["purpose"], o[t3]["task"], o[t3]["purpose"]) == ("story 3.2", "sign-in", "fleet 64", None)
+    out = run("list"); assert "task story 3.2 (sign-in)" in out and "task fleet 64," in out, out
+    assert "Mail" not in run("mine") and "x.example/pr/1" in run("mine")
+    os.environ["HERDR_PANE_ID"] = "w9:p9"   # another agent has none, and its use opens its own
+    assert "x.example" not in run("mine")
+    assert run("use", "--task", "story 3.2", "--for", "sign-in", "https://x.example/login").strip() not in (t1, t2)
+    run("close", "--task", "story 3.2"); os.environ["HERDR_PANE_ID"] = "w5:p1"
+    assert "2 tab(s) closed" in run("close", "--task", "story 3.2")
+    assert sorted(x["id"] for x in TABS) == sorted(["SENT0001", mail, t3]) and [x["id"] for x in owners()] == [t3], (TABS, owners())
+    # the sweep never closes a sentinel tab, and leaves a browser alone while its sentinel is missing
+    st = owners(); st[0]["asked_at"] = st[0]["touched"]; st.append(dict(st[0], id="SENT0001", url="file:///label.html", title=TABS[0]["title"]))
+    json.dump(st, open(t.FILE, "w"))
+    age(0, asked_at=25, touched=25); age(1, asked_at=25, touched=25)
+    out = run("sweep"); assert out.count("closed") == 1, out
+    assert [x["id"] for x in TABS] == ["SENT0001", mail], TABS
+    run("open", "https://z.example/"); st = owners(); st[-1]["asked_at"] = st[-1]["touched"]; json.dump(st, open(t.FILE, "w"))
+    age(-1, asked_at=25, touched=25)
+    TABS[0]["title"] = "Mail"   # the label gone (started some other way): the sweep closes nothing there
+    assert run("sweep") == "" and len(TABS) == 3
+    # the plugin's PreToolUse hook: once per session, and only to an agent that owns no tab; never blocks
+    def hook(sid, pane):
+        r = subprocess.run([sys.executable, "tabs.py", "hook"], input=json.dumps({"session_id": sid}),
+                           capture_output=True, text=True, env=dict(os.environ, HERDR_PANE_ID=pane))
+        assert r.returncode == 0, r
+        return r.stdout
+    h = json.loads(hook("s1", "w7:p7"))["hookSpecificOutput"]
+    assert h["hookEventName"] == "PreToolUse" and "tabs use" in h["additionalContext"], h
+    assert hook("s1", "w7:p7") == "" and hook("s2", "w5:p1") == ""   # reminded once; w5:p1 owns a tab
+    hj = json.load(open("hooks/hooks.json"))["hooks"]["PreToolUse"][0]
+    import re
+    assert all(re.fullmatch(hj["matcher"], n) for n in ("mcp__claude-in-chrome__navigate", "mcp__playwright__browser_click",
+                                                        "mcp__plugin_playwright_playwright__browser_navigate"))
+    assert "tabs.py\" hook" in hj["hooks"][0]["command"]
 finally:
     t.submit = _sub
     os.environ.pop("HERDR_PANE_ID")

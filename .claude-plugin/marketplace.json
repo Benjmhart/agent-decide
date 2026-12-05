@@ -1,0 +1,11 @@
+{
+  "name": "agent-decide",
+  "owner": { "name": "Benjmhart" },
+  "plugins": [
+    {
+      "name": "agent-decide",
+      "source": "./",
+      "description": "How an agent works with its human: decide, errands and tabs as one workflow, picked up by default."
+    }
+  ]
+}

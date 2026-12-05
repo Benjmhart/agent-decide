@@ -78,32 +78,51 @@ Agents that drive your browser over its debug port open tabs and leave them. `ta
 tab, lets an agent point you at one, and closes the ones nobody uses any more.
 
 ```
-tabs                              # every tab: number, title, URL, owner (or "yours"), idle time, 👉 and why
-tabs open [--browser NAME] URL    # an agent: open a tab and claim it (the first browser by default); prints its id
-tabs claim TAB                    # an agent: an open tab is mine (TAB may be part of its URL)
+tabs                              # every tab: number, title, URL, owner (or "yours"), task, idle time, 👉 and why
+tabs mine                         # only this agent's
+tabs check [NAME]                 # the browser answers and its sentinel tab is open; exit 1 and why otherwise
+tabs use --browser NAME --task "story 3.2" --for "sign-in" URL
+                                  # an agent: its tab for this task and purpose, else a new one at URL; prints the id
+tabs open [--browser NAME] [--task ID] [--for TEXT] URL    # open a tab and claim it (the first browser by default)
+tabs claim TAB [--task ID] [--for TEXT]                    # an open tab is mine (TAB may be part of its URL)
 tabs look TAB "sign in, then tell me"   # an agent: 👉 in the list, and an errand at this machine
 tabs front TAB                    # bring it to the front
 tabs keep TAB                     # still needed (answers the sweep's question)
 tabs close TAB                    # close it;  tabs release TAB: forget the owner, the tab stays, yours now
+tabs close --task "story 3.2"     # the task is done: close all of this agent's tabs for it
 tabs sweep [--dry-run] [--days N] # tidy up (below)
 ```
+
+**Tasks.** An agent's tabs belong to its work task, the goal as its project names it ("story 3.2", "fleet 64").
+One task may need several tabs, told apart by `--for` (what the tab is for within it: "sign-in", "the PR").
+`tabs use` is the way to get one: it returns the agent's tab for that task and purpose (or, without a purpose match,
+the task's tab at that URL) without navigating it, and opens one only when there is none. "This agent" is its pane,
+machine and repo.
 
 TAB is a number from `tabs` (from that run's list; a new tab shifts them) or the tab's id, its first 4+ characters.
 The errand `tabs look` files offers **bring the tab to the front** (`f`) on the errands screen, and done on it
 takes the 👉 away.
 
-**Browsers** come from `~/.config/decide/browsers`, one `name port` per line (`#` comments), the first one the
-default:
+**Browsers** come from `~/.config/decide/browsers`, one `name port [sentinel title]` per line (`#` comments), the
+first one the default:
 
 ```
-work      9222    # chromium --remote-debugging-port=9222 --user-data-dir=...
-personal  9229
+work      9222  WORK PROFILE    # chromium --remote-debugging-port=9222 --user-data-dir=... file:///.../work-label.html
+personal  9229                  # no sentinel: any browser on that port will do
 ```
+
+**Sentinels.** Two Chromium profiles on two ports look alike to an agent. The sentinel is a label: the title (or
+the start of the title) of a tab the browser's own start script opens first, e.g. a local page titled "WORK
+PROFILE". When a browser has one, `tabs check` reports whether it is open, `tabs` marks the browser ✓ or ✗, and
+`use`, `open`, `claim`, `close` and `front` refuse while it is missing: that browser was started some other way, and
+the agent should check rather than guess (it never opens the sentinel itself). The sentinel tab itself is never
+claimed, closed, or swept.
 
 **The sweep** looks at the tabs agents own. One is stale when it has not been used for N days (default 3; a new URL
 or title counts as use) or its agent is gone (its connector answers and the agent is not there; a machine that
 can't be reached counts as not gone). Its agent is asked once (`tabs keep` or `tabs close`); a tab whose agent is
-gone is just marked. Still untouched 24 h later, it is closed. Your own tabs are never touched. Run it hourly, e.g.
+gone is just marked. Still untouched 24 h later, it is closed. Your own tabs and sentinel tabs are never touched,
+and a browser whose sentinel is missing is left alone. Run it hourly, e.g.
 from cron: `0 * * * * $HOME/.local/bin/tabs sweep`, or a systemd user timer.
 
 Owners are kept in `~/.local/state/tabs/owners.json`. When a browser restarts its tabs get new ids, and an owned tab
@@ -112,6 +131,29 @@ follows its URL to the reopened one.
 Limits: only browsers on this machine's 127.0.0.1 debug ports (run `tabs` where the browser runs); tabs of a browser
 without a debug port are invisible; Chrome's DevTools HTTP endpoints only, so the 👉 shows in `tabs` and errands,
 not on the tab's title in the browser.
+
+## How the pieces fit: the agent-decide plugin
+
+The three tools are one workflow for an agent that needs its human: a **decision** goes to `decide ask` (and is
+written out in the agent's reply too); something only the human's **hands** can do at a machine goes to `errands
+add`; **browser** work starts with `tabs check` (the right profile), gets a tab per work task with `tabs use`, points
+at the spot on the page with [point-here](https://github.com/Benjmhart/point-here) (a separate plugin), sends the
+human there with `tabs look` (which files the errand), and ends with `tabs close --task`. The human answers from
+`decide` and `errands`.
+
+The Claude Code plugin in this repo teaches agents that workflow by default: one skill, `working-with-your-human`,
+which Claude loads whenever it needs you or is about to drive a browser, and a hook that reminds an agent, once per
+session, to claim its tab with `tabs use` before its first Claude in Chrome or Playwright call if it owns none (a
+note, never a block).
+
+```
+/plugin marketplace add Benjmhart/agent-decide
+/plugin install agent-decide@agent-decide
+```
+
+or from a shell: `claude plugin marketplace add Benjmhart/agent-decide` and `claude plugin install
+agent-decide@agent-decide`. The commands themselves still need installing (below); the hook runs the plugin's own
+copy of `tabs.py`.
 
 ## Machines and connectors
 
