@@ -1,4 +1,4 @@
-# herdr-decide
+# agent-decide
 
 Every decision your coding agents are waiting on, on every machine you reach over ssh, answered
 from one screen, the way Claude Code asks its own questions:
@@ -94,9 +94,9 @@ multiplexer or agent host in any language and put it on PATH.
 ## Install
 
 ```
-git clone https://github.com/Benjmhart/herdr-decide && ln -s "$PWD/herdr-decide/decide.py" ~/.local/bin/decide
-ln -s "$PWD/herdr-decide/errands.py" ~/.local/bin/errands
-ln -s "$PWD"/herdr-decide/connectors/decide-connector-* ~/.local/bin/   # or only the ones you use
+git clone https://github.com/Benjmhart/agent-decide && ln -s "$PWD/agent-decide/decide.py" ~/.local/bin/decide
+ln -s "$PWD/agent-decide/errands.py" ~/.local/bin/errands
+ln -s "$PWD"/agent-decide/connectors/decide-connector-* ~/.local/bin/   # or only the ones you use
 decide hooks      # optional: AskUserQuestion questions too (Claude Code sessions pick it up when they restart)
 ```
 
