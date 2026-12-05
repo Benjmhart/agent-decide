@@ -49,10 +49,28 @@ or went is not answered. The file is removed once the answer is sent, and decide
 Sending and looking for new questions run in the background, so the next card comes up at once. After the last
 answer decide stays open 8 s for a follow-up question, and `q` quits at any time.
 
+## errands: what only you can do, at a machine
+
+decide is for your decisions; `errands` is for your hands: a token to make in your browser on one machine, a key to
+plug in, a YubiKey to touch, something you said you would do "when I'm at the desktop".
+
+```
+errands add --at micro --why "unblocks the deploy (story 4.2)" "plug in the YubiKey and run ops/enroll.sh"   # an agent
+errands               # you: every open errand on every machine, grouped by where you must be, this one first
+errands --here        # only this machine's
+errands done 67fb [NOTE]   # removes it and prompts the agent that filed it: "[errands] Ben did errand 67fb at micro: ..."
+errands drop 67fb     # no longer needed; nobody is told
+```
+
+One file per errand in `~/.local/state/errands/` on the filing agent's machine. It also lists scripts waiting for
+you to run: each `*.sh` in `$ERRANDS_SCRIPTS` (default `$OPS`) with a `# NEEDS-BEN: why` line and no `.log` beside
+it yet.
+
 ## Install
 
 ```
 git clone https://github.com/Benjmhart/herdr-decide && ln -s "$PWD/herdr-decide/decide.py" ~/.local/bin/decide
+ln -s "$PWD/herdr-decide/errands.py" ~/.local/bin/errands
 decide hooks      # optional: AskUserQuestion questions too (Claude Code sessions pick it up when they restart)
 ```
 
@@ -61,4 +79,4 @@ decision, write it with `decide ask` (see `decide schema`), write the same quest
 end your turn." `decide ask` also tells the agent to write the question out in its reply, so you can answer
 either way without spending a turn asking what it wants.
 
-Standard library Python 3. `python3 test_decide.py` runs the tests. MIT.
+Standard library Python 3. `python3 test_decide.py` runs the tests (decide's and errands'). MIT.

@@ -72,4 +72,38 @@ mine = d.install_hooks({"hooks": {"Stop": [{"hooks": [{"type": "command", "comma
 assert mine == d.install_hooks(json.loads(json.dumps(mine)))
 assert sum(len(m["hooks"]) for ev in mine["hooks"].values() for m in ev) == 5
 assert d.install_hooks(mine, remove=True) == {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "other"}]}]}}
+# errands: add writes <id>.json with the agent; the list shows it under its machine, and a waiting script (a
+# NEEDS-BEN line, no .log yet); done removes it and prompts the agent that filed it; drop removes it silently
+import contextlib, io
+import errands as e
+SD = tempfile.mkdtemp(); os.environ["ERRANDS_SCRIPTS"] = SD
+open(os.path.join(SD, "a.sh"), "w").write("#!/bin/sh\n# NEEDS-BEN: sudo for the disk\n")
+open(os.path.join(SD, "b.sh"), "w").write("#!/bin/sh\n# NEEDS-BEN: already ran\n"); open(os.path.join(SD, "b.log"), "w").write("ok")
+_ms, _sub, sent = e.machines, e.submit, []
+e.machines, e.submit = (lambda: {"": (d.HOST, None)}), (lambda m, p, t: sent.append((m, p, t)))
+os.environ["HERDR_PANE_ID"] = "w4:p1"
+try:
+    with contextlib.redirect_stdout(io.StringIO()) as o:
+        e.add(["--at", "micro", "--why", "unblocks 0.3", "plug", "in", "the", "key"])
+    eid = o.getvalue().split()[1].rstrip(":")
+    j = json.load(open(os.path.join(e.DIR, eid + ".json")))
+    assert j["at"] == "micro" and j["what"] == "plug in the key" and j["agent"]["pane"] == "w4:p1", j
+    with contextlib.redirect_stdout(io.StringIO()) as o:
+        e.show()
+    out = o.getvalue()
+    assert "== at micro" in out and f"{eid}  plug in the key" in out and "unblocks 0.3" in out, out
+    assert "a.sh" in out and "sudo for the disk" in out and "b.sh" not in out, out
+    with contextlib.redirect_stdout(io.StringIO()):
+        e.close(eid, "done at 3pm", True)
+    assert not os.path.exists(os.path.join(e.DIR, eid + ".json"))
+    assert sent == [(None, "w4:p1", f"[errands] Ben did errand {eid} at micro: plug in the key -- done at 3pm")], sent
+    with contextlib.redirect_stdout(io.StringIO()):
+        e.add(["--at", "micro", "x"])
+    eid = [f for f in os.listdir(e.DIR)][0][:-5]
+    with contextlib.redirect_stdout(io.StringIO()):
+        e.close(eid, "", False)
+    assert not os.listdir(e.DIR) and len(sent) == 1
+finally:
+    e.machines, e.submit = _ms, _sub
+    os.environ.pop("HERDR_PANE_ID")
 print("ok")
