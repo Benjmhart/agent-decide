@@ -72,6 +72,47 @@ One file per errand in `~/.local/state/errands/` on the filing agent's machine. 
 you to run: each `*.sh` in `$ERRANDS_SCRIPTS` (default `$OPS`) with a `# NEEDS-BEN: why` line and no `.log` beside
 it yet.
 
+## tabs: which tab an agent needs you on
+
+Agents that drive your browser over its debug port open tabs and leave them. `tabs` records which agent owns which
+tab, lets an agent point you at one, and closes the ones nobody uses any more.
+
+```
+tabs                              # every tab: number, title, URL, owner (or "yours"), idle time, 👉 and why
+tabs open [--browser NAME] URL    # an agent: open a tab and claim it (the first browser by default); prints its id
+tabs claim TAB                    # an agent: an open tab is mine (TAB may be part of its URL)
+tabs look TAB "sign in, then tell me"   # an agent: 👉 in the list, and an errand at this machine
+tabs front TAB                    # bring it to the front
+tabs keep TAB                     # still needed (answers the sweep's question)
+tabs close TAB                    # close it;  tabs release TAB: forget the owner, the tab stays, yours now
+tabs sweep [--dry-run] [--days N] # tidy up (below)
+```
+
+TAB is a number from `tabs` (from that run's list; a new tab shifts them) or the tab's id, its first 4+ characters.
+The errand `tabs look` files offers **bring the tab to the front** (`f`) on the errands screen, and done on it
+takes the 👉 away.
+
+**Browsers** come from `~/.config/decide/browsers`, one `name port` per line (`#` comments), the first one the
+default:
+
+```
+work      9222    # chromium --remote-debugging-port=9222 --user-data-dir=...
+personal  9229
+```
+
+**The sweep** looks at the tabs agents own. One is stale when it has not been used for N days (default 3; a new URL
+or title counts as use) or its agent is gone (its connector answers and the agent is not there; a machine that
+can't be reached counts as not gone). Its agent is asked once (`tabs keep` or `tabs close`); a tab whose agent is
+gone is just marked. Still untouched 24 h later, it is closed. Your own tabs are never touched. Run it hourly, e.g.
+from cron: `0 * * * * $HOME/.local/bin/tabs sweep`, or a systemd user timer.
+
+Owners are kept in `~/.local/state/tabs/owners.json`. When a browser restarts its tabs get new ids, and an owned tab
+follows its URL to the reopened one.
+
+Limits: only browsers on this machine's 127.0.0.1 debug ports (run `tabs` where the browser runs); tabs of a browser
+without a debug port are invisible; Chrome's DevTools HTTP endpoints only, so the 👉 shows in `tabs` and errands,
+not on the tab's title in the browser.
+
 ## Machines and connectors
 
 **Machines** come from `~/.config/decide/machines`, one `name ssh-target` per line (`#` comments). Without that file,
@@ -96,6 +137,7 @@ multiplexer or agent host in any language and put it on PATH.
 ```
 git clone https://github.com/Benjmhart/agent-decide && ln -s "$PWD/agent-decide/decide.py" ~/.local/bin/decide
 ln -s "$PWD/agent-decide/errands.py" ~/.local/bin/errands
+ln -s "$PWD/agent-decide/tabs.py" ~/.local/bin/tabs
 ln -s "$PWD"/agent-decide/connectors/decide-connector-* ~/.local/bin/   # or only the ones you use
 decide hooks      # optional: AskUserQuestion questions too (Claude Code sessions pick it up when they restart)
 ```
@@ -105,4 +147,4 @@ decision, write it with `decide ask` (see `decide schema`), write the same quest
 end your turn." `decide ask` also tells the agent to write the question out in its reply, so you can answer
 either way without spending a turn asking what it wants.
 
-Standard library Python 3. `python3 test_decide.py` runs the tests (decide's and errands'). MIT.
+Standard library Python 3. `python3 test_decide.py` runs the tests (decide's, errands' and tabs'). MIT.

@@ -14,7 +14,7 @@ One JSON file per errand in ~/.local/state/errands/ on the filing agent's machin
 *.sh in $ERRANDS_SCRIPTS (default $OPS) with a `# NEEDS-BEN: why` line and no .log beside it yet (the script writes
 its .log when it runs). Standard library; shares decide.py's machine list and prompt.
 """
-import json, os, shlex, shutil, subprocess, sys, textwrap, time
+import contextlib, json, os, shlex, shutil, subprocess, sys, textwrap, time
 from decide import HOST, STATE_ROOT, machines, submit, git_repo, whoami, jump, key, prompt, curses
 
 DIR = os.path.join(STATE_ROOT, "errands")
@@ -74,6 +74,9 @@ def card(e, n, width):
     out = textwrap.wrap(e["what"], width, initial_indent=f"{n:>3}. {e['id'] or '----'}  ", subsequent_indent=pad)
     if e.get("why"):
         out += textwrap.wrap(e["why"], width, initial_indent=pad + "Unblocks: ", subsequent_indent=pad + "          ")
+    if e.get("tab"):
+        t = e["tab"]
+        out.append(pad + f"Tab: '{t.get('title') or t['url']}' in {t['browser']} (`tabs front {t['id'][:8]}`)")
     out.append(pad + "For: " + who(e) + (f", filed {e['added'][:10]}" if e.get("added") else ""))
     return "\n".join(out)
 
@@ -175,7 +178,7 @@ def tui(scr, here=False):
         for i, (k, label) in enumerate(items_):
             put(f"{'❯' if i == sel else ' '} {label}", curses.A_REVERSE if i == sel else 0)
         put("")
-        put("Enter choose · ↑/↓ move · d done · s skip · t stale · u unclear · b stage · m message · x drop · o open the chat · q quit", curses.A_DIM)
+        put("Enter choose · ↑/↓ move · " + ("f front · " if e.get("tab") and e["at"] == HOST else "") + "d done · s skip · t stale · u unclear · b stage · m message · x drop · o open the chat · q quit", curses.A_DIM)
         with lock:
             lines = ([f"telling {busy[0]} agent(s)…"] if busy[0] else []) + log[-max(0, h - y - 2):]
         for ln in lines:
@@ -184,12 +187,14 @@ def tui(scr, here=False):
 
     for n, e in enumerate(todo, 1):
         if e["id"]:
-            opts = [("d", "✔ Done (a note for the agent, optional)"), ("s", "Skip"),
-                    ("t", "⌛ Stale: ask the agent whether it still matters"),
-                    ("u", "✎ Instructions not enough: ask the agent to rewrite it"),
-                    ("b", "▶ Stage it: ask the agent to set it up (or again) in the browser or app"),
-                    ("m", "✉ Message the agent (\"step 1 done, automate the rest if you can\"); it stays open"),
-                    ("x", "✖ Drop: no longer needed (nobody is told)"), ("o", "↗ Open the agent's chat")]
+            opts = [("d", "✔ Done (a note for the agent, optional)"), ("s", "Skip")]
+            if e.get("tab") and e["at"] == HOST:
+                opts.append(("f", "⇱ Bring the tab to the front"))
+            opts += [("t", "⌛ Stale: ask the agent whether it still matters"),
+                     ("u", "✎ Instructions not enough: ask the agent to rewrite it"),
+                     ("b", "▶ Stage it: ask the agent to set it up (or again) in the browser or app"),
+                     ("m", "✉ Message the agent (\"step 1 done, automate the rest if you can\"); it stays open"),
+                     ("x", "✖ Drop: no longer needed (nobody is told)"), ("o", "↗ Open the agent's chat")]
         else:
             opts = [("s", "Next (a script: run it; its .log takes it off the list)")]
         sel = 0
@@ -225,6 +230,16 @@ def tui(scr, here=False):
                 bg(f"{e['id']} stage", lambda e=e, f=fill: tell(e, STAGE.format(**f, note="")))
             elif k == "x":
                 bg(f"{e['id']} dropped", lambda e=e: close_one(e, ms, "", False, quiet=True))
+            elif k == "f":
+                import tabs
+                t = e["tab"]
+                try:
+                    said = tabs.front_tab(t["browser"], t["id"], t.get("url"))
+                except (Exception, SystemExit) as x:   # no browsers file, browser gone: say so, keep the screen
+                    said = f"failed ({x})"
+                with lock:
+                    log.append(f"{e['id']}: {said}")
+                continue   # the same errand: now do it
             elif k == "o":
                 a = e["agent"]
                 said = jump(e["_m"], a.get("pane", ""), a.get("via") or "herdr") if a.get("pane") else "no pane recorded"
@@ -245,6 +260,17 @@ def go(here=False):
     print("\n".join(log) if log else "no changes")
 
 
+def file_errand(at, what, why="", **extra):
+    """Write an errand file for this agent (tabs adds "tab"); the errand."""
+    e = {"id": os.urandom(2).hex(), "at": at, "what": what, "why": why,
+         "added": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+         "agent": dict(zip(("via", "pane"), whoami()), repo=git_repo(os.getcwd()), machine=HOST), **extra}
+    os.makedirs(DIR, exist_ok=True)
+    with open(os.path.join(DIR, e["id"] + ".json"), "w", encoding="utf-8") as fh:
+        json.dump(e, fh, ensure_ascii=False, indent=1)
+    return e
+
+
 def add(args):
     at, why, what = None, "", []
     while args:
@@ -254,12 +280,7 @@ def add(args):
         else: what.append(a)
     if not at or not what:
         sys.exit("usage: errands add --at HOST [--why TEXT] WHAT")
-    e = {"id": os.urandom(2).hex(), "at": at, "what": " ".join(what), "why": why,
-         "added": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-         "agent": dict(zip(("via", "pane"), whoami()), repo=git_repo(os.getcwd()), machine=HOST)}
-    os.makedirs(DIR, exist_ok=True)
-    with open(os.path.join(DIR, e["id"] + ".json"), "w", encoding="utf-8") as fh:
-        json.dump(e, fh, ensure_ascii=False, indent=1)
+    e = file_errand(at, " ".join(what), why)
     print(f"errand {e['id']}: at {at}: {e['what']}")
 
 
@@ -281,6 +302,10 @@ def close_one(e, ms, note, tell, quiet=False):
         subprocess.run(SSH + [ms[m][1], "rm -f " + shlex.quote(rel)], capture_output=True, timeout=15, stdin=subprocess.DEVNULL)
     else:
         os.remove(os.path.join(DIR, eid + ".json"))
+    if tell and e.get("tab") and not m:   # done: the human has looked, so the tab's 👉 goes
+        import tabs
+        with contextlib.suppress(Exception, SystemExit):
+            tabs.unflag(e["tab"]["browser"], e["tab"]["id"], e["tab"].get("url"))
     pane = e["agent"].get("pane")
     if tell and pane:
         try:

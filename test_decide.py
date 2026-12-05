@@ -148,4 +148,91 @@ try:
 finally:
     e.machines, e.submit = _ms, _sub
     os.environ.pop("HERDR_PANE_ID")
+
+# tabs (Ben 2026-12-05: "point-here but for tabs", and a sweep for stale ones): a fake DevTools HTTP endpoint
+import http.server, threading
+import tabs as t
+TABS = []   # the fake browser's pages
+class DevTools(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def reply(self, body, code=200):
+        self.send_response(code); self.end_headers(); self.wfile.write(body.encode())
+    def do_GET(self):
+        p = self.path
+        if p == "/json/list":
+            return self.reply(json.dumps(TABS + [{"id": "W1", "type": "service_worker", "url": "x", "title": ""}]))
+        for verb in ("activate", "close"):
+            if p.startswith(f"/json/{verb}/"):
+                hit = [x for x in TABS if x["id"] == p.split("/")[-1]]
+                if hit and verb == "close": TABS.remove(hit[0])
+                if hit and verb == "activate": TABS.remove(hit[0]); TABS.insert(0, hit[0])
+                return self.reply("ok" if hit else "No such target id", 200 if hit else 404)
+        self.reply("no", 405)   # /json/new wants PUT
+    def do_PUT(self):
+        from urllib.parse import unquote
+        p = {"id": os.urandom(16).hex().upper(), "type": "page", "url": unquote(self.path.split("?", 1)[1]), "title": ""}
+        TABS.append(p); self.reply(json.dumps(p))
+srv = http.server.HTTPServer(("127.0.0.1", 0), DevTools); threading.Thread(target=srv.serve_forever, daemon=True).start()
+open(t.BROWSERS_FILE, "w").write(f"# name port\nwork {srv.server_port}\nother 1  # nothing listens\n")
+TABS.append({"id": "AAAA1111", "type": "page", "url": "https://mail.example/", "title": "Mail"})
+def run(*a):
+    with contextlib.redirect_stdout(io.StringIO()) as o:
+        t.main(list(a))
+    return o.getvalue()
+def owners(): return json.load(open(t.FILE))
+def age(i, **k):   # move an owned tab's times into the past (hours)
+    st = owners(); st[i].update({f: st[i][f] - h * 3600 for f, h in k.items()}); json.dump(st, open(t.FILE, "w"))
+os.environ["HERDR_PANE_ID"] = "w5:p1"
+_sub, sent = t.submit, []
+t.submit = lambda m, p, text, via=None, ms=None: sent.append((m, p, via, text))
+try:
+    new = run("open", "https://example.com/a?b=1&c=2").strip()
+    assert TABS[-1]["url"] == "https://example.com/a?b=1&c=2" and TABS[-1]["id"] == new
+    o = owners()[0]
+    assert o["id"] == new and o["owner"]["pane"] == "w5:p1" and o["owner"]["via"] == "herdr" and o["look"] is None, o
+    out = run()
+    assert "== work" in out and "== other (port 1)  unreachable" in out and "service" not in out, out
+    assert "  1. Mail" in out and "yours" in out and f" agent on {d.HOST}, touched 0m ago" in out and "tabs front N" in out, out
+    assert "claimed 'Mail'" in run("claim", "mail.example") and len(owners()) == 2
+    assert "no tab matches" in subprocess.run([sys.executable, "tabs.py", "claim", "nowhere"], capture_output=True,
+                                              text=True).stderr
+    run("release", "1"); assert len(owners()) == 1 and len(TABS) == 2   # released: forgotten, still open
+    # look: 👉 in the list, and an errand at this machine that knows the tab; done on it takes the 👉 away
+    assert "👉 flagged" in run("look", new[:6], "sign in, then tell me")
+    out = run("list"); assert "  2. 👉 " in out and "👉 sign in, then tell me" in out, out
+    ej = [json.load(open(os.path.join(e.DIR, f))) for f in os.listdir(e.DIR)]
+    assert len(ej) == 1 and ej[0]["at"] == d.HOST and ej[0]["why"] == "sign in, then tell me", ej
+    assert ej[0]["tab"]["browser"] == "work" and ej[0]["tab"]["id"] == new and "Look at the tab 'https://example.com/a?b=1&c=2' in work" in ej[0]["what"]
+    with contextlib.redirect_stdout(io.StringIO()) as o_:
+        e.show()
+    assert "Tab: 'https://example.com/a?b=1&c=2' in work" in o_.getvalue(), o_.getvalue()
+    e.close_one(dict(ej[0], _m=""), {"": (d.HOST, None)}, "", True, quiet=True)
+    assert owners()[0]["look"] is None and not os.listdir(e.DIR)
+    # a browser restart: new ids, the owned tab follows its URL; front finds it either way
+    for x in TABS: x["id"] = os.urandom(16).hex().upper()
+    run("list"); assert owners()[0]["id"] == TABS[1]["id"]
+    assert "is in front" in t.front_tab("work", new, "https://example.com/a?b=1&c=2") and TABS[0]["url"].startswith("https://example.com")
+    tid = owners()[0]["id"]
+    st = owners(); st[0]["owner"].update(via="fake", pane="a1"); json.dump(st, open(t.FILE, "w"))   # its agent is there
+    # sweep: used recently → nothing; idle 4 days → its agent is asked once; a day later, untouched → closed
+    assert run("sweep") == ""
+    age(0, touched=96)
+    assert run("sweep", "--dry-run").startswith("would ask") and owners()[0]["asked_at"] is None and not sent
+    assert run("sweep").startswith("asked ") and len(sent) == 1 and f"tabs keep {tid[:8]}" in sent[0][3], sent
+    assert run("sweep") == "" and len(sent) == 1
+    age(0, asked_at=25, touched=25)
+    assert run("sweep", "--dry-run").startswith("would close") and len(TABS) == 2
+    assert run("sweep").startswith("closed ") and len(TABS) == 1 and owners() == []
+    # its agent gone (the connector answers without it): no question, closed a day later; an unowned tab never
+    run("open", "https://example.com/z"); st = owners(); st[0]["owner"].update(via="fake", pane="zz")
+    json.dump(st, open(t.FILE, "w"))
+    assert "is gone" in run("sweep") and not sent[1:]
+    age(0, asked_at=25, touched=25, opened=25)
+    assert run("sweep").startswith("closed ") and [x["title"] for x in TABS] == ["Mail"]
+    TABS[0]["title"] = "Mail (3)"; assert run("sweep", "--days", "0") == "" and len(TABS) == 1
+    run("open", "https://example.com/y"); run("look", "2", "here")
+    assert "closed" in run("close", "2") and len(TABS) == 1 and owners() == [] and not os.listdir(e.DIR)
+finally:
+    t.submit = _sub
+    os.environ.pop("HERDR_PANE_ID")
 print("ok")
