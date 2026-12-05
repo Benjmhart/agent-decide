@@ -58,6 +58,7 @@ plug in, a YubiKey to touch, something you said you would do "when I'm at the de
 errands add --at micro --why "unblocks the deploy (story 4.2)" "plug in the YubiKey and run ops/enroll.sh"   # an agent
 errands               # you: every open errand on every machine, grouped by where you must be, this one first
 errands --here        # only this machine's
+errands go            # this machine's, one at a time: done (with a note) / skip / drop / open the agent's chat
 errands done 67fb [NOTE]   # removes it and prompts the agent that filed it: "[errands] Ben did errand 67fb at micro: ..."
 errands drop 67fb     # no longer needed; nobody is told
 ```

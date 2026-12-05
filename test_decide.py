@@ -125,6 +125,24 @@ try:
     with contextlib.redirect_stdout(io.StringIO()):
         e.close(eid, "", False)
     assert not os.listdir(e.DIR) and len(sent) == 1
+    # the list explains itself: numbered, what it unblocks, who asked, and how to close one (Ben 2026-12-05: "a blob
+    # of tasks without instructions"); errands go walks this machine's: d done (with a note), x drop, s skip
+    with contextlib.redirect_stdout(io.StringIO()):
+        e.add(["--at", d.HOST, "--why", "unblocks 0.4", "touch", "the", "key"]); e.add(["--at", d.HOST, "unplug", "it"])
+    with contextlib.redirect_stdout(io.StringIO()) as o:
+        e.show()
+    out = o.getvalue()
+    assert "3 errands for you, 3 here" in out and "  1. " in out and "Unblocks: unblocks 0.4" in out, out
+    assert "For: the " in out and "errands done ID" in out and "errands go" in out, out
+    _in = e.__builtins__["input"] if isinstance(e.__builtins__, dict) else e.__builtins__.input
+    keys = iter(["", "d", "all good", "x"])   # the waiting script comes first: Enter
+    import builtins; builtins.input = lambda _="": next(keys)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()) as o:
+            e.go()
+    finally:
+        builtins.input = _in
+    assert not os.listdir(e.DIR) and sent[-1][3].endswith("touch the key -- all good") and len(sent) == 2, (sent, o.getvalue())
 finally:
     e.machines, e.submit = _ms, _sub
     os.environ.pop("HERDR_PANE_ID")
