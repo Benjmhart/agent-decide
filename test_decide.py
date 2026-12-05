@@ -133,16 +133,18 @@ try:
         e.show()
     out = o.getvalue()
     assert "3 errands for you, 3 here" in out and "  1. " in out and "Unblocks: unblocks 0.4" in out, out
-    assert "For: the " in out and "errands done ID" in out and "errands go" in out, out
-    _in = e.__builtins__["input"] if isinstance(e.__builtins__, dict) else e.__builtins__.input
-    keys = iter(["", "d", "all good", "x"])   # the waiting script comes first: Enter
-    import builtins; builtins.input = lambda _="": next(keys)
-    try:
-        with contextlib.redirect_stdout(io.StringIO()) as o:
-            e.go()
-    finally:
-        builtins.input = _in
-    assert not os.listdir(e.DIR) and sent[-1][3].endswith("touch the key -- all good") and len(sent) == 2, (sent, o.getvalue())
+    assert "For: the " in out and "errands done ID" in out, out
+    # what the screen's stale and unclear tell the agent: its errand, and how to fix it
+    f = dict(id="ab12", at="micro", what="touch the key")
+    assert "`errands drop ab12`" in e.STALE.format(**f, note="") and '"touch the key"' in e.STALE.format(**f, note="")
+    assert '"touch the key"' in e.STAGE.format(**f, note="") and "on micro" in e.STAGE.format(**f, note="")
+    assert e.MESSAGE.format(**f, note="step 1 done") == '[errands] Ben, on your errand ab12 at micro ("touch the key"): step 1 done'
+    assert "Ben: which key?." in e.UNCLEAR.format(**f, note=" Ben: which key?.") and "errands add" in e.UNCLEAR.format(**f, note="")
+    ms_ = {"": (d.HOST, None)}
+    es = [dict(x, _m="") for x in e.gather()[1] if x["id"]]
+    r1 = e.close_one(es[0], ms_, "all good", True, quiet=True); r2 = e.close_one(es[1], ms_, "", False, quiet=True)
+    assert r1.startswith("done ") and "told the " in r1 and r2.startswith("dropped "), (r1, r2)
+    assert not os.listdir(e.DIR) and sent[-1][3].endswith("-- all good") and len(sent) == 2, sent
 finally:
     e.machines, e.submit = _ms, _sub
     os.environ.pop("HERDR_PANE_ID")

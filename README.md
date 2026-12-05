@@ -56,12 +56,17 @@ plug in, a YubiKey to touch, something you said you would do "when I'm at the de
 
 ```
 errands add --at micro --why "unblocks the deploy (story 4.2)" "plug in the YubiKey and run ops/enroll.sh"   # an agent
-errands               # you: every open errand on every machine, grouped by where you must be, this one first
-errands --here        # only this machine's
-errands go            # this machine's, one at a time: done (with a note) / skip / drop / open the agent's chat
-errands done 67fb [NOTE]   # removes it and prompts the agent that filed it: "[errands] Ben did errand 67fb at micro: ..."
+errands               # you, at a terminal: each errand in turn, this machine's first (--here: only those)
+errands list          # the same as text (what an agent or a pipe gets from `errands`)
+errands done 67fb [NOTE]   # from the command line too: removes it and tells the agent
 errands drop 67fb     # no longer needed; nobody is told
 ```
+
+On the screen, each errand offers: **done** (with a note for the agent), **skip**, **stale** (ask the agent whether it
+still matters), **unclear** (ask the agent to rewrite it, with what is missing), **stage it** (ask the agent to set it
+up in the browser or app, or again), **message** (one line to the agent, e.g. "step 1 done, automate the rest if you
+can"; the errand stays), **drop**, and **open the agent's chat**. The ones that prompt the agent do it in the
+background and move on to the next errand.
 
 One file per errand in `~/.local/state/errands/` on the filing agent's machine. It also lists scripts waiting for
 you to run: each `*.sh` in `$ERRANDS_SCRIPTS` (default `$OPS`) with a `# NEEDS-BEN: why` line and no `.log` beside

@@ -2,9 +2,10 @@
 """errands: what you have to do yourself, at a particular machine, on every machine herdr reaches (decide's sibling:
 decide is for your decisions, errands for your hands).
 
-  errands                     every open errand, grouped by the machine you must be at, and scripts waiting for you
-  errands --here              only the ones at this machine
-  errands go                  this machine's, one at a time: done / skip / drop / open the agent's chat
+  errands [--here]            the screen: each errand in turn (this machine's first; --here: only those): done, skip,
+                              stale, unclear, stage it or a message (each prompts the agent that filed it, then the next), drop,
+                              open the agent's chat
+  errands list [--here]       the list as text, grouped by machine (what `errands` prints to a pipe or an agent)
   errands add --at HOST [--why TEXT] WHAT    an agent: you must do WHAT at HOST (or said you will when you are there)
   errands done ID [NOTE]      done: removes it and tells the agent that filed it (a prompt), NOTE included
   errands drop ID [REASON]    no longer needed: removes it without telling anyone
@@ -14,7 +15,7 @@ One JSON file per errand in ~/.local/state/errands/ on the filing agent's machin
 its .log when it runs). Standard library; shares decide.py's machine list and prompt.
 """
 import json, os, shlex, shutil, subprocess, sys, textwrap, time
-from decide import HOST, STATE_ROOT, machines, submit, git_repo, whoami, jump
+from decide import HOST, STATE_ROOT, machines, submit, git_repo, whoami, jump, key, prompt, curses
 
 DIR = os.path.join(STATE_ROOT, "errands")
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
@@ -80,7 +81,7 @@ def card(e, n, width):
 HOWTO = """Work down the list. For each one:
   errands done ID [NOTE]   when you have done it: it is removed and the agent that filed it is told (NOTE too)
   errands drop ID          when it no longer matters: removed, nobody is told
-  errands go               one at a time, at this machine: done / skip / drop / open the agent's chat
+  errands                  at a terminal: each one in turn: done, stale, unclear, stage it (the agent is asked), drop
 A script waiting for you has no id: run it, and its .log takes it off the list."""
 
 
@@ -108,33 +109,140 @@ def show(here=False):
         print("\n" + HOWTO)
 
 
-def go():
-    """This machine's errands, one at a time."""
-    ms, items, _ = gather()
-    todo = order([e for e in items if e["at"] == HOST])
-    if not todo:
-        return print(f"no errands here at {HOST}")
-    width = min(shutil.get_terminal_size((100, 24)).columns, 120) - 1
+STALE = ("[errands] Ben flagged your errand {id} at {at} as stale: \"{what}\". Check whether it is still needed: if not, "
+         "`errands drop {id}`; if it is, drop it and file it again as it stands now (`errands add`).{note}")
+STAGE = ("[errands] Ben is about to do your errand {id} at {at}: \"{what}\". Stage it for him now on {at}: open what it "
+         "needs in the right browser profile or app (the exact page, signed in where you can, fields filled as far as you "
+         "may), or re-stage it if it was closed, then say in your reply that it is ready and where.{note}")
+MESSAGE = "[errands] Ben, on your errand {id} at {at} (\"{what}\"): {note}"
+UNCLEAR = ("[errands] Ben couldn't do your errand {id} at {at} from its instructions: \"{what}\".{note} Rewrite it so it "
+           "stands alone at that machine (exact steps, paths, URLs, what to tell you after): `errands drop {id}`, then "
+           "`errands add` again.")
+
+
+def tui(scr, here=False):
+    """Every errand in turn, this machine's first (Ben 2026-12-05: "a tui that traverses a list of requests similar to
+    decide"). Done, skip, stale and unclear (each prompts the agent and moves on), drop, open the agent's chat."""
+    import threading
+    curses.curs_set(0)
+    curses.use_default_colors()
+    scr.keypad(True)
+    scr.timeout(1000)
+    ms, items, off = gather()
+    todo = order([e for e in items if e["at"] == HOST] if here else items)
+    log, busy = [], [0]
+    lock = threading.Lock()
+
+    def bg(what, fn):
+        def run():
+            try:
+                r = fn()
+            except Exception as x:   # the pane is gone, herdr is down: say so in the log, never crash the screen
+                r = f"failed ({x})"
+            with lock:
+                log.append(f"{what}: {r}")
+                busy[0] -= 1
+        with lock:
+            busy[0] += 1
+        threading.Thread(target=run, daemon=True).start()
+
+    def tell(e, text):
+        a = e["agent"]
+        if not a.get("pane"):
+            raise RuntimeError("no pane recorded for its agent")
+        submit(e["_m"], a["pane"], via=a.get("via") or "herdr", ms=ms, text=text)
+        return f"told {who(e)}"
+
+    def draw(e, n, items_, sel):
+        h, w = scr.getmaxyx()
+        scr.erase()
+        y = 0
+
+        def put(text, attr=0, ind=""):
+            nonlocal y
+            for ln in textwrap.wrap(text, max(20, w - 1 - len(ind))) or [""]:
+                if y < h - 1:
+                    scr.addstr(y, 0, (ind + ln)[:w - 1], attr)
+                    y += 1
+        put(f"[{n} of {len(todo)}]  at {e['at']}" + ("  (you are here)" if e["at"] == HOST else "") + f"  ·  for {who(e)}"
+            + (f", filed {e['added'][:10]}" if e.get("added") else ""), curses.A_BOLD)
+        put("")
+        put(e["what"])
+        if e.get("why"):
+            put("")
+            put("Unblocks: " + e["why"], curses.A_DIM)
+        put("")
+        for i, (k, label) in enumerate(items_):
+            put(f"{'❯' if i == sel else ' '} {label}", curses.A_REVERSE if i == sel else 0)
+        put("")
+        put("Enter choose · ↑/↓ move · d done · s skip · t stale · u unclear · b stage · m message · x drop · o open the chat · q quit", curses.A_DIM)
+        with lock:
+            lines = ([f"telling {busy[0]} agent(s)…"] if busy[0] else []) + log[-max(0, h - y - 2):]
+        for ln in lines:
+            put(ln, curses.A_DIM)
+        scr.refresh()
+
     for n, e in enumerate(todo, 1):
-        print(f"\n[{n} of {len(todo)}]\n" + card(e, n, width))
-        if not e["id"]:
-            input(" " * 11 + "(a script: run it; Enter for the next one) ")
-            continue
+        if e["id"]:
+            opts = [("d", "✔ Done (a note for the agent, optional)"), ("s", "Skip"),
+                    ("t", "⌛ Stale: ask the agent whether it still matters"),
+                    ("u", "✎ Instructions not enough: ask the agent to rewrite it"),
+                    ("b", "▶ Stage it: ask the agent to set it up (or again) in the browser or app"),
+                    ("m", "✉ Message the agent (\"step 1 done, automate the rest if you can\"); it stays open"),
+                    ("x", "✖ Drop: no longer needed (nobody is told)"), ("o", "↗ Open the agent's chat")]
+        else:
+            opts = [("s", "Next (a script: run it; its .log takes it off the list)")]
+        sel = 0
         while True:
-            c = input(" " * 11 + "d done · s skip · x drop · o open the agent's chat · q quit: ").strip().lower()
-            if c in ("d", "x"):
-                note = input(" " * 11 + "a note for the agent (Enter for none): ").strip() if c == "d" else ""
-                close_one(e, ms, note, c == "d")
-                break
-            if c == "o":
+            draw(e, n, opts, sel)
+            c = key(scr)
+            if c in ("up", "k"):
+                sel = (sel - 1) % len(opts)
+                continue
+            if c in ("down", "j"):
+                sel = (sel + 1) % len(opts)
+                continue
+            if c in ("q", "esc"):
+                return log
+            k = opts[sel][0] if c == "enter" else c
+            if k not in {o[0] for o in opts}:
+                continue
+            fill = dict(id=e["id"], at=e["at"], what=e["what"])
+            if k == "d":
+                note = prompt(scr, "A note for the agent (Enter for none): ")
+                bg(f"{e['id']} done", lambda e=e, note=note: close_one(e, ms, note, True, quiet=True))
+            elif k == "t":
+                bg(f"{e['id']} stale", lambda e=e, f=fill: tell(e, STALE.format(**f, note="")))
+            elif k == "u":
+                note = prompt(scr, "What is missing (Enter to skip): ")
+                bg(f"{e['id']} unclear", lambda e=e, f=fill, note=note: tell(e, UNCLEAR.format(**f, note=f" Ben: {note}" + ("" if note[-1] in ".?!" else ".") if note else "")))
+            elif k == "m":
+                note = prompt(scr, "Message to the agent: ")
+                if not note:
+                    continue   # nothing typed: still this errand
+                bg(f"{e['id']} message", lambda e=e, f=fill, note=note: tell(e, MESSAGE.format(**f, note=note)))
+            elif k == "b":
+                bg(f"{e['id']} stage", lambda e=e, f=fill: tell(e, STAGE.format(**f, note="")))
+            elif k == "x":
+                bg(f"{e['id']} dropped", lambda e=e: close_one(e, ms, "", False, quiet=True))
+            elif k == "o":
                 a = e["agent"]
                 said = jump(e["_m"], a.get("pane", ""), a.get("via") or "herdr") if a.get("pane") else "no pane recorded"
-                print(" " * 11 + f"{said or 'opened'}")
-            elif c in ("s", ""):
-                break
-            elif c == "q":
-                return
-    print("\nall done here")
+                with lock:
+                    log.append(f"{e['id']}: {said or 'opened its chat'}")
+                continue   # back from the chat, the same errand
+            break
+    end = time.time() + 20
+    while busy[0] and time.time() < end:   # a prompt on its way is finished, not cut off
+        time.sleep(0.2)
+    return log
+
+
+def go(here=False):
+    if not curses:
+        sys.exit("errands needs curses for its screen (errands list prints the list)")
+    log = curses.wrapper(tui, here)
+    print("\n".join(log) if log else "no changes")
 
 
 def add(args):
@@ -163,7 +271,10 @@ def close(eid, note, tell):
     close_one(hit[0], ms, note, tell)
 
 
-def close_one(e, ms, note, tell):
+def close_one(e, ms, note, tell, quiet=False):
+    """Remove the errand; with tell, prompt the agent that filed it. Prints what happened, or returns it (quiet)."""
+    out = []
+    print_ = out.append if quiet else print
     eid, m = e["id"], e["_m"]
     rel = f".local/state/errands/{eid}.json"
     if m:
@@ -174,18 +285,23 @@ def close_one(e, ms, note, tell):
     if tell and pane:
         try:
             submit(m, pane, via=e["agent"].get("via") or "herdr", ms=ms, text=f"[errands] Ben did errand {eid} at {e['at']}: {e['what']}" + (f" -- {note}" if note else ""))
-            print(f"done {eid}; told the {e['agent']['repo']} agent on {e['agent']['machine']}")
+            print_(f"done {eid}; told {who(e)}")
         except Exception as x:  # the pane is gone, or herdr is down: the errand is closed anyway
-            print(f"done {eid}; could not tell its agent ({x})")
+            print_(f"done {eid}; could not tell its agent ({x})")
     else:
-        print(f"{'done' if tell else 'dropped'} {eid}")
+        print_(f"{'done' if tell else 'dropped'} {eid}")
+    return "; ".join(out)
 
 
 def main(a):
-    if not a or a == ["--here"]:
-        return show(here=bool(a))
+    here = "--here" in a
+    a = [x for x in a if x != "--here"]
+    if not a:   # the screen at a terminal; a pipe or an agent gets the list
+        return go(here) if sys.stdin.isatty() and sys.stdout.isatty() else show(here)
+    if a == ["list"]:
+        return show(here)
     if a == ["go"]:
-        return go()
+        return go(here)
     if a[0] == "add":
         return add(a[1:])
     if a[0] in ("done", "drop") and len(a) >= 2:
