@@ -3,6 +3,10 @@
 Every decision your coding agents are waiting on, on every machine you reach over ssh, answered
 from one screen, the way Claude Code asks its own questions:
 
+![Demo: decide answers one card with Enter (the starred option), then opens the next agent's chat with o](docs/demo.gif)
+
+(Made-up agents in a throwaway herdr.) A card as text:
+
 ```
 [3.2] boss fight  ·  dungeon-smash on beast-arch
 Story 3.2 can ship now at a steady 60 fps with simpler particles. Holding it for the full particle effect delays it.
