@@ -215,3 +215,4 @@ Standard library Python 3. `python3 test_decide.py` runs the tests (decide's, er
 - [agent-upgrade](https://github.com/Benjmhart/agent-upgrade): restarts your Claude Code agents onto a new version without losing work
 - [agent-refresh](https://github.com/Benjmhart/agent-refresh): an agent low on context saves its handoff, gets a fresh context, and carries on
 - [point-here](https://github.com/Benjmhart/point-here): Claude in Chrome points at what you must click, instead of describing it
+- [browser-steering](https://github.com/Benjmhart/browser-steering): your agent drives a browser faster, more accurately and on far fewer tokens
