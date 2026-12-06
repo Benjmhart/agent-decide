@@ -32,6 +32,15 @@ good = {"task": {"id": "story 0.15", "title": "macOS support"}, "context": "CI i
                                    {"label": "Hold", "description": "clean close, blocks 0.16 a day"}]}]}
 assert d.decide_valid(good) is None
 assert "task" in d.decide_valid(dict(good, task={"id": "1"}))
+assert '"from"' in d.decide_valid(dict(good, **{"from": "tomorrow"})) and d.decide_valid(dict(good, **{"from": "2999-01-01"})) is None
+# a question "from" a date still ahead is not shown (and its agent not nudged); once the date passes, it is
+_af, _df = d.agents_on, d.decide_files
+d.agents_on = lambda m, ms, via=None: [{"pane_id": "a1", "agent_status": "idle", "asked_in_prose": True, "via": "fake", "host": d.HOST}]
+d.decide_files = lambda m, ms: [dict(good, agent={"pane": "a1"}, **{"from": d.from_time("2999-01-01")})]
+assert d.gather("", {}, set()) == []
+d.decide_files = lambda m, ms: [dict(good, agent={"pane": "a1"}, **{"from": d.from_time("2001-01-01")})]
+assert len(d.gather("", {}, set())) == 1
+d.agents_on, d.decide_files = _af, _df
 assert "context" in d.decide_valid(dict(good, context=" "))
 assert "at least one question" in d.decide_valid(dict(good, questions=[]))
 assert "options" in d.decide_valid(dict(good, questions=[{"question": "x", "options": []}]))
@@ -145,9 +154,26 @@ try:
     r1 = e.close_one(es[0], ms_, "all good", True, quiet=True); r2 = e.close_one(es[1], ms_, "", False, quiet=True)
     assert r1.startswith("done ") and "told the " in r1 and r2.startswith("dropped "), (r1, r2)
     assert not os.listdir(e.DIR) and sent[-1][3].endswith("-- all good") and len(sent) == 2, sent
+    # --from (Ben 2026-12-06: "active at some date in the future, so they don't appear before they are relevant"):
+    # hidden from the list and the screen until then, named on a "later" line; done/drop still find it
+    with contextlib.redirect_stdout(io.StringIO()):
+        e.add(["--at", d.HOST, "--from", "2999-01-02", "renew", "the", "cert"]); e.add(["--at", d.HOST, "--from", "2000-01-01", "past", "one"])
+    with contextlib.redirect_stdout(io.StringIO()) as o:
+        e.show()
+    out = o.getvalue()
+    assert "renew the cert" not in out and "past one" in out and "later: 1 more" in out and "from 2999-01-02 00:00" in out, out
+    for x in [x for x in e.gather()[1] if x["id"]]:
+        with contextlib.redirect_stdout(io.StringIO()):
+            e.close(x["id"], "", False)
+    assert not os.listdir(e.DIR)
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.suppress(SystemExit):
+        e.add(["--at", d.HOST, "--from", "next tuesday", "x"])
+    assert not os.listdir(e.DIR), "an unreadable --from files nothing"
 finally:
     e.machines, e.submit = _ms, _sub
     os.environ.pop("HERDR_PANE_ID")
+assert d.from_time("2026-12-09 09:00").startswith("2026-12-09T09:00:00") and d.from_time("soon") is None
+assert d.later({"from": d.from_time("2999-01-01")}) and not d.later({"from": d.from_time("2001-01-01")}) and not d.later({})
 
 # tabs (Ben 2026-12-05: "point-here but for tabs", and a sweep for stale ones): a fake DevTools HTTP endpoint
 import http.server, threading

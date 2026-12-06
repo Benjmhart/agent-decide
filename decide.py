@@ -13,7 +13,7 @@ decide reads no screen and runs no model: it shows only the question files agent
 know. Agents: through connectors, executables named decide-connector-NAME on PATH (herdr and tmux ship here; the
 interface is in connectors/decide-connector-herdr). Standard library only.
 """
-import datetime, glob, json, os, re, shlex, socket, subprocess, sys, textwrap, time
+import contextlib, datetime, glob, json, os, re, shlex, socket, subprocess, sys, textwrap, time
 from concurrent.futures import ThreadPoolExecutor
 try:
     import curses
@@ -168,6 +168,7 @@ DECIDE_SCHEMA = """{"task": {"id": "story 0.15", "title": "macOS support"},
                {"label": "Hold 0.15 for green", "description": "Clean close, but blocks 0.16 a day or more"}]}],
  "link": {"url": "optional: the page the question is about", "browser": "personal",
           "point": [{"text": "Merge pull request", "label": "this merges it"}, {"sel": "#checks", "label": "the flaky test"}]},
+ "from": "optional: 2026-12-09 or 2026-12-09 09:00: hidden from Ben until then (when it becomes relevant)",
  "repo": "optional: defaults to this folder's git repo"}
 Required: task.id and task.title; context of 2-4 full sentences (Ben answers from the card alone, without your chat);
 each question with 2+ options, each option a description of its tradeoff; exactly one option recommended, or
@@ -213,6 +214,8 @@ def decide_valid(d):
                     'why you cannot')
         if not isinstance(q.get("multiSelect", False), bool):
             return f'question {i}: "multiSelect" is true or false'
+    if "from" in d and not from_time(d["from"]):
+        return '"from" is an ISO date or date and time ("2026-12-09" or "2026-12-09 09:00"), when Ben should first see it'
     if "link" in d:
         import tabs
         return tabs.link_valid(d["link"])
@@ -228,6 +231,25 @@ def when(iso):
     s = max(0, time.time() - t.timestamp())
     age = f"{int(s // 86400)}d" if s >= 86400 else f"{int(s // 3600)}h" if s >= 3600 else f"{int(s // 60)}m"
     return f"{t.astimezone():%Y-%m-%d %H:%M} ({age} ago)"
+
+
+def from_time(text):
+    """A "from" time as stored ("%Y-%m-%dT%H:%M:%S%z"): an ISO date or date and time ("2026-12-09", "2026-12-09 09:00",
+    with a zone or this machine's); None when unreadable. A date alone is that day's start."""
+    try:
+        t = datetime.datetime.fromisoformat(str(text).strip())
+    except ValueError:
+        return None
+    return (t if t.tzinfo else t.astimezone()).strftime("%Y-%m-%dT%H:%M:%S%z")
+
+
+def later(x):
+    """An errand's or a question's "from" time when it is still ahead (it stays hidden until then), else None."""
+    with contextlib.suppress(TypeError, ValueError):
+        t = datetime.datetime.strptime(x.get("from"), "%Y-%m-%dT%H:%M:%S%z")
+        if t.timestamp() > time.time():
+            return t
+    return None
 
 
 def git_repo(cwd):
@@ -262,7 +284,12 @@ def decide_ask(text):
     why = decide_valid(d)
     if why:
         sys.exit(f"decide ask: {why}\n\n{DECIDE_SCHEMA}")
+    if "from" in d:
+        d["from"] = from_time(d["from"])
     decide_write(d, pane, "ask", via)
+    if later(d):
+        return (f"decide ask: written; Ben sees it from {d['from']} (hidden until then). Say so in your reply, with "
+                "the question in full, and end your turn. His answer arrives as a prompt; `decide done` withdraws it.")
     return ("decide ask: written. Now write the same question out in full in your reply (context, options with their "
             "tradeoffs, your recommendation) so Ben can answer in your chat, and end your turn. His answer arrives "
             "as a prompt. If he answers in the chat, or the question no longer matters, run `decide done`.")
@@ -364,6 +391,8 @@ def gather(m, ms, asked):
     out = []
     for a in ags:
         d, st, p = files.get(a["pane_id"]), a.get("agent_status"), a["pane_id"]
+        if d and later(d):   # not yet: it asked properly, so no prose nudge either
+            continue
         if d and (d.get("source") != "selector" or st in ("blocked", "unknown")):   # unknown: a connector without state
             out.append((a, d, ""))
         elif st == "blocked":

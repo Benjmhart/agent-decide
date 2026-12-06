@@ -49,6 +49,10 @@ errands add --at <machine> --why "story 3.2: the deploy token" --task "story 3.2
 decision can carry the same as `"link": {"url", "browser", "point": [{"text"|"sel", "label"}]}` in `decide ask`.
 After they open it, the tab is yours: `tabs use --browser <name> --task "story 3.2" --for link URL` returns it.
 
+**Not yet relevant?** `errands add --from 2026-12-09` (or `"2026-12-09 09:00"`), and `"from"` the same in `decide
+ask`: it stays hidden from them until then (a renewal due next week, a check after a release), so file it now
+instead of remembering to later.
+
 `errands done` on their side prompts you with `[errands] ... did ...`: carry on from there. `errands drop <id>` yours
 when it stops mattering. A decision is never an errand, and an errand is never left to your reply alone.
 

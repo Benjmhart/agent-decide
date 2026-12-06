@@ -6,10 +6,11 @@ decide is for your decisions, errands for your hands).
                               stale, unclear, stage it or a message (each prompts the agent that filed it, then the next), drop,
                               open the agent's chat
   errands list [--here]       the list as text, grouped by machine (what `errands` prints to a pipe or an agent)
-  errands add --at HOST [--why TEXT] [--task ID] [--link URL [--browser NAME] [--point "TEXT|LABEL"]...] WHAT
+  errands add --at HOST [--why TEXT] [--task ID] [--from WHEN] [--link URL [--browser NAME] [--point "TEXT|LABEL"]...] WHAT
                               an agent: you must do WHAT at HOST (or said you will when you are there). --link: the
                               page it happens on; the screen opens it in that browser when you choose it, the --point
-                              targets marked by point-here ("css:SELECTOR|LABEL" for a selector), so no tab waits open
+                              targets marked by point-here ("css:SELECTOR|LABEL" for a selector), so no tab waits open.
+                              --from 2026-12-09 or "2026-12-09 09:00": hidden until then, when it becomes relevant
   errands done ID [NOTE]      done: removes it and tells the agent that filed it (a prompt), NOTE included
   errands drop ID [REASON]    no longer needed: removes it without telling anyone
 
@@ -18,7 +19,7 @@ One JSON file per errand in ~/.local/state/errands/ on the filing agent's machin
 its .log when it runs). Standard library; shares decide.py's machine list and prompt.
 """
 import contextlib, json, os, shlex, shutil, subprocess, sys, textwrap, time
-from decide import HOST, STATE_ROOT, when, machines, submit, git_repo, whoami, jump, key, prompt, curses
+from decide import HOST, STATE_ROOT, from_time, later, when, machines, submit, git_repo, whoami, jump, key, prompt, curses
 
 DIR = os.path.join(STATE_ROOT, "errands")
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
@@ -61,6 +62,11 @@ def gather():
     return ms, items, off
 
 
+def now_and_later(items):
+    """(errands to show now, those whose --from is still ahead)."""
+    return [e for e in items if not later(e)], [e for e in items if later(e)]
+
+
 def who(e):
     a = e["agent"]
     return "a script waiting for you" if a.get("repo") == "script" else f"the {a.get('repo')} agent on {a.get('machine')}"
@@ -98,6 +104,7 @@ def show(here=False):
     ms, items, off = gather()
     if here:
         items = [e for e in items if e["at"] == HOST]
+    items, ahead = now_and_later(items)
     width = min(shutil.get_terminal_size((100, 24)).columns, 120) - 1
     if not items:
         print("no errands" + (" here" if here else ""))
@@ -112,6 +119,9 @@ def show(here=False):
             print(f"\n== at {at}" + ("  (you are here)" if at == HOST else ""))
         n += 1
         print("\n" + card(e, n, width))
+    if ahead:
+        print(f"\nlater: {len(ahead)} more, hidden until their date (" +
+              ", ".join(f"{e['id']} from {later(e):%Y-%m-%d %H:%M}" for e in sorted(ahead, key=later)) + ")")
     if off:
         print(f"\nnot checked (unreachable): {' '.join(off)}")
     if items:
@@ -138,7 +148,7 @@ def tui(scr, here=False):
     scr.keypad(True)
     scr.timeout(1000)
     ms, items, off = gather()
-    todo = order([e for e in items if e["at"] == HOST] if here else items)
+    todo = order(now_and_later([e for e in items if e["at"] == HOST] if here else items)[0])
     log, busy = [], [0]
     lock = threading.Lock()
 
@@ -291,12 +301,13 @@ def file_errand(at, what, why="", **extra):
 
 
 def add(args):
-    at, why, what, task, url, browser, points = None, "", [], None, None, None, []
+    at, why, what, task, url, browser, points, frm = None, "", [], None, None, None, [], None
     while args:
         a = args.pop(0)
         if a == "--at" and args: at = args.pop(0)
         elif a == "--why" and args: why = args.pop(0)
         elif a == "--task" and args: task = args.pop(0)
+        elif a == "--from" and args: frm = args.pop(0)
         elif a == "--link" and args: url = args.pop(0)
         elif a == "--browser" and args: browser = args.pop(0)
         elif a == "--point" and args: points.append(args.pop(0))
@@ -304,6 +315,9 @@ def add(args):
     if not at or not what or (browser or points) and not url:
         sys.exit(__doc__)
     extra = {"task": task} if task else {}
+    if frm:
+        extra["from"] = from_time(frm) or sys.exit(f'errands add: --from {frm}: an ISO date or date and time '
+                                                    '("2026-12-09" or "2026-12-09 09:00")')
     if url:
         import tabs
         link = tabs.link_from(url, browser, points)
@@ -311,7 +325,7 @@ def add(args):
             sys.exit("errands add: " + why_not)
         extra["link"] = link
     e = file_errand(at, " ".join(what), why, **extra)
-    print(f"errand {e['id']}: at {at}: {e['what']}" + (f"\nlink: {url}, opened (and marked) when Ben chooses it; "
+    print(f"errand {e['id']}: at {at}: {e['what']}" + (f"\nhidden until {e['from']}" if frm else "") + (f"\nlink: {url}, opened (and marked) when Ben chooses it; "
           f"after, `tabs use --browser {browser or 'NAME'} --task \"{task_of(e)}\" --for link {url}` is that tab"
           if url else ""))
 

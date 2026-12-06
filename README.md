@@ -81,6 +81,10 @@ It opens on the machine you are at, not necessarily the one running the screen: 
 was used last (`xprintidle` on each machine), so a screen you reach over ssh from your laptop opens the page in the
 laptop's browser (by the same name, from that machine's browsers file). `TABS_OPEN_ON=MACHINE` picks one instead.
 
+**Later.** `errands add --from 2026-12-09` (or `"2026-12-09 09:00"`, this machine's time unless it carries a zone), and
+`"from"` the same in `decide ask`: hidden until then, so an errand or question appears when it becomes relevant, not
+before. `errands list` names the hidden ones on a last "later" line; `errands done` and `drop` still find them.
+
 On the screen, each errand offers: **done** (with a note for the agent), **skip**, **stale** (ask the agent whether it
 still matters), **unclear** (ask the agent to rewrite it, with what is missing), **open the page** (`l`, when it has a link), **stage it** (ask the agent to set it
 up in the browser or app, or again), **message** (one line to the agent, e.g. "step 1 done, automate the rest if you
