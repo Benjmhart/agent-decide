@@ -18,7 +18,7 @@ One JSON file per errand in ~/.local/state/errands/ on the filing agent's machin
 its .log when it runs). Standard library; shares decide.py's machine list and prompt.
 """
 import contextlib, json, os, shlex, shutil, subprocess, sys, textwrap, time
-from decide import HOST, STATE_ROOT, machines, submit, git_repo, whoami, jump, key, prompt, curses
+from decide import HOST, STATE_ROOT, when, machines, submit, git_repo, whoami, jump, key, prompt, curses
 
 DIR = os.path.join(STATE_ROOT, "errands")
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
@@ -83,7 +83,7 @@ def card(e, n, width):
     if e.get("link"):
         out.append(pad + f"Link: {e['link']['url']}" + (f" in {e['link']['browser']}" if e['link'].get('browser') else "")
                    + " (the errands screen opens it, marked)")
-    out.append(pad + "For: " + who(e) + (f", filed {e['added'][:10]}" if e.get("added") else ""))
+    out.append(pad + "For: " + who(e) + (f", filed {when(e.get('added'))}" if when(e.get("added")) else ""))
     return "\n".join(out)
 
 
@@ -174,7 +174,7 @@ def tui(scr, here=False):
                     scr.addstr(y, 0, (ind + ln)[:w - 1], attr)
                     y += 1
         put(f"[{n} of {len(todo)}]  at {e['at']}" + ("  (you are here)" if e["at"] == HOST else "") + f"  ·  for {who(e)}"
-            + (f", filed {e['added'][:10]}" if e.get("added") else ""), curses.A_BOLD)
+            + (f", filed {when(e.get('added'))}" if when(e.get("added")) else ""), curses.A_BOLD)
         put("")
         put(e["what"])
         if e.get("why"):

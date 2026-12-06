@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """python3 test_decide.py: the question file's checks, the keys an open AskUserQuestion gets, the hooks installer."""
-import json, os, subprocess, sys, tempfile
+import json, os, subprocess, sys, tempfile, time
 os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp()
 os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp()
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -297,6 +297,10 @@ finally:
     t.submit = _sub
     os.environ.pop("HERDR_PANE_ID")
 
+# when: date, time and age, so a stale card or errand shows
+w = d.when(time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(time.time() - 3 * 3600 - 60)))
+assert w.endswith("(3h ago)") and len(w.split()[1]) == 5, w
+assert d.when(None) == "" and d.when("2026-12-06") == ""
 # a link on an errand or a decision: checked when filed; opened by the human's choice, in its browser, marked
 L = t.link_from("https://x.test/login", "work", ["Sign in|click here", "css:#otp|the code", "Help"])
 assert L == {"url": "https://x.test/login", "browser": "work", "point": [{"text": "Sign in", "label": "click here"},

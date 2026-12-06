@@ -13,7 +13,7 @@ decide reads no screen and runs no model: it shows only the question files agent
 know. Agents: through connectors, executables named decide-connector-NAME on PATH (herdr and tmux ship here; the
 interface is in connectors/decide-connector-herdr). Standard library only.
 """
-import glob, json, os, re, shlex, socket, subprocess, sys, textwrap, time
+import datetime, glob, json, os, re, shlex, socket, subprocess, sys, textwrap, time
 from concurrent.futures import ThreadPoolExecutor
 try:
     import curses
@@ -217,6 +217,17 @@ def decide_valid(d):
         import tabs
         return tabs.link_valid(d["link"])
     return None
+
+
+def when(iso):
+    """'2026-12-06 14:05 (3h ago)' from a stored "%Y-%m-%dT%H:%M:%S%z" time, so a stale entry shows; '' when unreadable."""
+    try:
+        t = datetime.datetime.strptime(iso, "%Y-%m-%dT%H:%M:%S%z")
+    except (TypeError, ValueError):
+        return ""
+    s = max(0, time.time() - t.timestamp())
+    age = f"{int(s // 86400)}d" if s >= 86400 else f"{int(s // 3600)}h" if s >= 3600 else f"{int(s // 60)}m"
+    return f"{t.astimezone():%Y-%m-%d %H:%M} ({age} ago)"
 
 
 def git_repo(cwd):
@@ -605,7 +616,8 @@ def decide_ui(scr, ms):
                            + (f" ({said})" if said else ""))
                 continue
             t = d.get("task") or {}
-            head = [((f"[{t.get('id')}] {t.get('title')}  ·  " if t.get("id") else "") + who, curses.A_BOLD)]
+            head = [((f"[{t.get('id')}] {t.get('title')}  ·  " if t.get("id") else "") + who +
+                     (f"  ·  asked {when(d.get('asked_at'))}" if when(d.get("asked_at")) else ""), curses.A_BOLD)]
             if d.get("context"):
                 head.append((d["context"], 0))
             answers, qs = [], d["questions"]
