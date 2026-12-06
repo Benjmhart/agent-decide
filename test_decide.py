@@ -296,4 +296,52 @@ try:
 finally:
     t.submit = _sub
     os.environ.pop("HERDR_PANE_ID")
+
+# a link on an errand or a decision: checked when filed; opened by the human's choice, in its browser, marked
+L = t.link_from("https://x.test/login", "work", ["Sign in|click here", "css:#otp|the code", "Help"])
+assert L == {"url": "https://x.test/login", "browser": "work", "point": [{"text": "Sign in", "label": "click here"},
+             {"sel": "#otp", "label": "the code"}, {"text": "Help"}]}, L
+assert t.link_valid(L) is None and t.link_valid({"url": "x.test"}) and t.link_valid({"url": "https://a", "point": [{}]})
+assert d.decide_valid(dict(good, link={"url": "ftp://a"})) and d.decide_valid(dict(good, link=L)) is None
+import shutil, socket, threading, time, http.server
+CHROME = os.environ.get("CHROME") or shutil.which("chromium") or shutil.which("google-chrome-stable") or shutil.which("google-chrome")
+if not CHROME:
+    print("skipped the browser test: no Chromium")
+else:
+    PAGE = b"""<title>Login</title><body>Welcome<script>setTimeout(() => document.body.insertAdjacentHTML("beforeend",
+               "<button>Sign in</button>"), 1500)</script>"""   # the button comes late, as on a real sign-in page
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200); self.send_header("content-type", "text/html"); self.end_headers(); self.wfile.write(PAGE)
+        log_message = lambda *a: None
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    with socket.socket() as so:
+        so.bind(("127.0.0.1", 0)); port = so.getsockname()[1]
+    prof = tempfile.mkdtemp()
+    ch = subprocess.Popen([CHROME, "--headless=new", "--no-sandbox", "--disable-gpu", f"--remote-debugging-port={port}",
+                           f"--user-data-dir={prof}", "data:text/html,<title>WORK BROWSER</title>"],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        open(t.BROWSERS_FILE, "w").write(f"work {port} WORK BROWSER\n")
+        for _ in range(100):
+            if t.pages(port) and any(t.is_sentinel(p, "WORK BROWSER") for p in t.pages(port)):
+                break
+            time.sleep(0.2)
+        stub = os.path.join(tempfile.mkdtemp(), "point.js")   # stands in for point-here's: reports what it found
+        open(stub, "w").write("window.pointHere = (ts) => ts.map((x, i) => `${i + 1}: ` + (document.body.innerText"
+                              ".includes(x.text) ? 'found' : 'not found')).join('\\n');")
+        os.environ["POINT_HERE_JS"] = stub
+        owner = {"via": "herdr", "pane": "w9:p9", "repo": "proj", "machine": d.HOST}
+        url = f"http://127.0.0.1:{srv.server_address[1]}/login"
+        link = t.link_from(url, "work", ["Sign in|click here"])
+        r = t.open_link(link, owner, "story 1.1")
+        assert r.startswith(f"opened {url} in work") and r.endswith("1: found"), r
+        assert t.open_link(link, owner, "story 1.1").startswith("brought back"), "a second open reuses the tab"
+        assert len([p for p in t.pages(port) if p["url"] == url]) == 1
+        e = [e for e in json.load(open(t.FILE)) if e.get("purpose") == "link"]
+        assert len(e) == 1 and e[0]["task"] == "story 1.1" and t.mine(e[0], owner), e
+        assert "no browser nope" in t.open_link(dict(link, browser="nope"), owner, "x")
+    finally:
+        ch.kill(); srv.shutdown()
 print("ok")

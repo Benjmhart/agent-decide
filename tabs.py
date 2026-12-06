@@ -26,7 +26,7 @@ the title (or its start) of a tab the browser's own start script opens to mark w
 the browser was started some other way, and nothing opens, claims, closes or activates a tab in it. Owners are kept
 in ~/.local/state/tabs/owners.json. Standard library only.
 """
-import contextlib, json, os, sys, time, urllib.error, urllib.parse, urllib.request
+import base64, contextlib, glob, json, os, re, socket, sys, time, urllib.error, urllib.parse, urllib.request
 try:
     import fcntl
 except ImportError:  # Windows: no lock; two agents writing at once may lose one's change
@@ -203,6 +203,113 @@ def new_tab(b, bs, live, st, url, owner, task=None, purpose=None):
         p = json.loads(cdp(bs[b][0], q))
     claim(st, b, dict(p, title=p.get("title", ""), url=p.get("url") or url), owner, task, purpose)
     return p["id"]
+
+
+def point_js():
+    """point-here's point.js: $POINT_HERE_JS, else the newest installed Claude Code plugin's copy; None when absent."""
+    if os.environ.get("POINT_HERE_JS"):
+        return os.environ["POINT_HERE_JS"] if os.path.exists(os.environ["POINT_HERE_JS"]) else None
+    base = os.path.expanduser("~/.claude/plugins")
+    vers = lambda f: [int(x) for x in re.findall(r"\d+", f.split(os.sep)[-4])]
+    hits = sorted(glob.glob(os.path.join(base, "cache", "point-here", "point-here", "*", "skills", "point-here",
+                                         "point.js")), key=vers)
+    if not hits:
+        hits = glob.glob(os.path.join(base, "marketplaces", "point-here", "skills", "point-here", "point.js"))
+    return hits[-1] if hits else None
+
+
+def ws_eval(port, tid, expr, timeout=10):
+    """Runtime.evaluate in one tab over its DevTools websocket; the value. A minimal client (standard library only):
+    one masked text frame out, unfragmented text frames in, which is what Chromium sends."""
+    s = socket.create_connection(("127.0.0.1", port), timeout)
+    try:
+        s.sendall((f"GET /devtools/page/{tid} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\n"
+                   f"Connection: Upgrade\r\nSec-WebSocket-Key: {base64.b64encode(os.urandom(16)).decode()}\r\n"
+                   "Sec-WebSocket-Version: 13\r\n\r\n").encode())
+        f = s.makefile("rb")
+        if b" 101 " not in f.readline():
+            raise OSError("the tab refused a DevTools connection")
+        while f.readline() not in (b"\r\n", b""):
+            pass
+        msg = json.dumps({"id": 1, "method": "Runtime.evaluate", "params": {
+            "expression": expr, "returnByValue": True, "awaitPromise": True}}).encode()
+        n = len(msg)
+        head = bytes([0x81]) + (bytes([0x80 | n]) if n < 126 else bytes([0xfe]) + n.to_bytes(2, "big") if n < 65536
+                                else bytes([0xff]) + n.to_bytes(8, "big"))
+        mask = os.urandom(4)
+        s.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(msg)))
+        while True:
+            h = f.read(2)
+            if len(h) < 2:
+                raise OSError("the tab closed the connection")
+            n = h[1] & 0x7f
+            n = int.from_bytes(f.read(2 if n == 126 else 8), "big") if n >= 126 else n
+            data = f.read(n)
+            if h[0] & 0x0f == 1 and (m := json.loads(data)).get("id") == 1:
+                r = m.get("result") or {}
+                if r.get("exceptionDetails") or m.get("error"):
+                    raise ValueError(str(r.get("exceptionDetails") or m.get("error"))[:200])
+                return (r.get("result") or {}).get("value")
+    finally:
+        s.close()
+
+
+def link_from(url, browser=None, points=()):
+    """A link from the command line: --point "TEXT|LABEL", "css:SELECTOR|LABEL" (the label is optional)."""
+    pts = []
+    for x in points:
+        what, _, label = x.partition("|")
+        pts.append(dict({"sel": what[4:]} if what.startswith("css:") else {"text": what}, **({"label": label} if label else {})))
+    return dict({"url": url}, **({"browser": browser} if browser else {}), **({"point": pts} if pts else {}))
+
+
+def link_valid(link):
+    """Why a link (an errand's or a decision's) is not usable, or None."""
+    if not isinstance(link, dict) or not re.match(r"https?://", str(link.get("url") or "")):
+        return 'link needs "url", an http(s) address'
+    if "browser" in link and not (isinstance(link["browser"], str) and link["browser"].strip()):
+        return 'link "browser" is a name from the browsers file'
+    pts = link.get("point", [])
+    if not (isinstance(pts, list) and all(isinstance(t, dict) and bool(t.get("text")) != bool(t.get("sel")) and
+                                          isinstance(t.get("label", ""), str) for t in pts)):
+        return 'link "point" is a list of {"text": ...} or {"sel": ...}, each with an optional "label"'
+    return None
+
+
+def open_link(link, owner, task):
+    """The human chose to open an errand's or a decision's link: open its page in its browser (sentinel checked), as a
+    tab of the agent that left it (task, purpose "link"; its `tabs use --task T --for link URL` finds it), bring it to
+    the front, and mark its points with point-here once the page has loaded. A second open reuses the tab. Returns
+    what happened, as text."""
+    with state() as (bs, live, st):
+        b = link.get("browser") or next(iter(bs))
+        if b not in bs:
+            return f"no browser {b} on {HOST} ({BROWSERS_FILE})"
+        if why := problem(b, *bs[b], live[b]):
+            return why
+        e = next((e for e in st if e["browser"] == b and e.get("task") == task and e.get("purpose") == "link" and
+                  e.get("link") == link["url"] and mine(e, owner)), None)
+        tid = e["id"] if e else new_tab(b, bs, live, st, link["url"], owner, task, "link")
+        if not e:
+            entry(st, b, {"id": tid})["link"] = link["url"]
+        port = bs[b][0]
+        cdp(port, "/json/activate/" + tid)
+    said = f"{'brought back' if e else 'opened'} {link['url']} in {b}"
+    if not link.get("point"):
+        return said
+    js = point_js()
+    if not js:
+        return said + "; no marks: point-here's point.js not found (install the plugin, or set POINT_HERE_JS)"
+    code = open(js, encoding="utf-8").read() + f"\npointHere({json.dumps(link['point'])})"
+    rep, end = "page did not load", time.time() + 15
+    while time.time() < end:   # a page still loading, or one that draws its buttons late: try again for 15 s
+        with contextlib.suppress(OSError, ValueError):
+            if ws_eval(port, tid, "document.readyState") == "complete":
+                rep = ws_eval(port, tid, code)
+                if "not found" not in str(rep):
+                    break
+        time.sleep(1)
+    return said + "; " + " · ".join(str(rep).splitlines())
 
 
 def who(e):

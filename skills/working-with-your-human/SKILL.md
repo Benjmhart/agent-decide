@@ -36,6 +36,19 @@ if they answer in your chat, run `decide done` to withdraw the card.
 errands add --at <machine> --why "<your task>: what it unblocks" "<exactly what to do, with paths>"
 ```
 
+When it happens on a web page (a sign-in, a token to make, a setting to change), don't open the tab now and leave it
+waiting: give the page as a link, and they open it, marked, when they get to it:
+
+```
+errands add --at <machine> --why "story 3.2: the deploy token" --task "story 3.2" \
+  --link https://example.com/settings/tokens --browser <name> \
+  --point "Generate token|click this last" --point "css:#scopes|tick repo and workflow" "make a token, paste it to me"
+```
+
+`--point` targets are what they see: visible text (`TEXT|LABEL`), or `css:SELECTOR|LABEL`; numbered in that order. A
+decision can carry the same as `"link": {"url", "browser", "point": [{"text"|"sel", "label"}]}` in `decide ask`.
+After they open it, the tab is yours: `tabs use --browser <name> --task "story 3.2" --for link URL` returns it.
+
 `errands done` on their side prompts you with `[errands] ... did ...`: carry on from there. `errands drop <id>` yours
 when it stops mattering. A decision is never an errand, and an errand is never left to your reply alone.
 
@@ -51,7 +64,8 @@ when it stops mattering. A decision is never an errand, and an errand is never l
    `tabs mine` lists yours.
 3. **Showing them where.** On a page they must act on (sign-in, 2FA, payment, a confirmation only they may click), use
    the point-here skill if it is installed: a numbered box and arrow on the spot, instead of a description.
-4. **Sending them there.** `tabs look <id> "sign in as the work account, then tell me"` marks it 👉 and files the
+4. **Sending them there.** When they don't need to see it yet, prefer an errand or decision with `--link` (above):
+   no tab waits open. For a tab you already have, `tabs look <id> "sign in as the work account, then tell me"` marks it 👉 and files the
    errand for this machine; they bring the tab to the front from `errands`, and done there tells you.
 5. **Done with the task.** `tabs close --task "story 3.2"` closes all your tabs for it. `tabs keep <id>` answers the
    sweep's "still needed?" question. `tabs release <id>` hands a tab over to them.

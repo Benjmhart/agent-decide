@@ -60,10 +60,22 @@ errands               # you, at a terminal: each errand in turn, this machine's 
 errands list          # the same as text (what an agent or a pipe gets from `errands`)
 errands done 67fb [NOTE]   # from the command line too: removes it and tells the agent
 errands drop 67fb     # no longer needed; nobody is told
+errands add --at beast --why "story 4.2: the deploy token" --task "story 4.2" \
+  --link https://github.com/settings/tokens/new --browser personal \
+  --point "Generate token|click when the scopes are ticked" --point "css:#token_scopes|tick repo and workflow" \
+  "make a token with repo + workflow scopes and paste it to me"   # the page waits for you, not in a tab
 ```
 
+**Links.** An errand (or a decision) can carry the page it happens on instead of a tab the agent opened in advance
+and left. Nothing opens until you choose **open the page** (`l`) on the errands or decide screen: then it opens in the
+named browser (its sentinel checked), comes to the front, and once it has loaded the `--point` targets are boxed and
+numbered by [point-here](https://github.com/Benjmhart/point-here) (`TEXT|LABEL` by visible text, `css:SELECTOR|LABEL`
+by selector; tried again for 15 s for pages that draw late). The tab belongs to the agent that left the link (its
+task, purpose `link`), so `tabs use --task T --for link URL` finds it afterwards and `tabs close --task` clears it.
+point.js comes from the installed point-here plugin, or `$POINT_HERE_JS`; without it the page opens unmarked.
+
 On the screen, each errand offers: **done** (with a note for the agent), **skip**, **stale** (ask the agent whether it
-still matters), **unclear** (ask the agent to rewrite it, with what is missing), **stage it** (ask the agent to set it
+still matters), **unclear** (ask the agent to rewrite it, with what is missing), **open the page** (`l`, when it has a link), **stage it** (ask the agent to set it
 up in the browser or app, or again), **message** (one line to the agent, e.g. "step 1 done, automate the rest if you
 can"; the errand stays), **drop**, and **open the agent's chat**. The ones that prompt the agent do it in the
 background and move on to the next errand.
@@ -136,7 +148,7 @@ not on the tab's title in the browser.
 
 The three tools are one workflow for an agent that needs its human: a **decision** goes to `decide ask` (and is
 written out in the agent's reply too); something only the human's **hands** can do at a machine goes to `errands
-add`; **browser** work starts with `tabs check` (the right profile), gets a tab per work task with `tabs use`, points
+add`, with `--link` when it happens on a web page (opened and marked only when the human gets to it); **browser** work starts with `tabs check` (the right profile), gets a tab per work task with `tabs use`, points
 at the spot on the page with [point-here](https://github.com/Benjmhart/point-here) (a separate plugin), sends the
 human there with `tabs look` (which files the errand), and ends with `tabs close --task`. The human answers from
 `decide` and `errands`.

@@ -6,7 +6,10 @@ decide is for your decisions, errands for your hands).
                               stale, unclear, stage it or a message (each prompts the agent that filed it, then the next), drop,
                               open the agent's chat
   errands list [--here]       the list as text, grouped by machine (what `errands` prints to a pipe or an agent)
-  errands add --at HOST [--why TEXT] WHAT    an agent: you must do WHAT at HOST (or said you will when you are there)
+  errands add --at HOST [--why TEXT] [--task ID] [--link URL [--browser NAME] [--point "TEXT|LABEL"]...] WHAT
+                              an agent: you must do WHAT at HOST (or said you will when you are there). --link: the
+                              page it happens on; the screen opens it in that browser when you choose it, the --point
+                              targets marked by point-here ("css:SELECTOR|LABEL" for a selector), so no tab waits open
   errands done ID [NOTE]      done: removes it and tells the agent that filed it (a prompt), NOTE included
   errands drop ID [REASON]    no longer needed: removes it without telling anyone
 
@@ -77,6 +80,9 @@ def card(e, n, width):
     if e.get("tab"):
         t = e["tab"]
         out.append(pad + f"Tab: '{t.get('title') or t['url']}' in {t['browser']} (`tabs front {t['id'][:8]}`)")
+    if e.get("link"):
+        out.append(pad + f"Link: {e['link']['url']}" + (f" in {e['link']['browser']}" if e['link'].get('browser') else "")
+                   + " (the errands screen opens it, marked)")
     out.append(pad + "For: " + who(e) + (f", filed {e['added'][:10]}" if e.get("added") else ""))
     return "\n".join(out)
 
@@ -178,7 +184,7 @@ def tui(scr, here=False):
         for i, (k, label) in enumerate(items_):
             put(f"{'❯' if i == sel else ' '} {label}", curses.A_REVERSE if i == sel else 0)
         put("")
-        put("Enter choose · ↑/↓ move · " + ("f front · " if e.get("tab") and e["at"] == HOST else "") + "d done · s skip · t stale · u unclear · b stage · m message · x drop · o open the chat · q quit", curses.A_DIM)
+        put("Enter choose · ↑/↓ move · " + ("f front · " if e.get("tab") and e["at"] == HOST else "") + ("l link · " if e.get("link") and e["at"] == HOST else "") + "d done · s skip · t stale · u unclear · b stage · m message · x drop · o open the chat · q quit", curses.A_DIM)
         with lock:
             lines = ([f"telling {busy[0]} agent(s)…"] if busy[0] else []) + log[-max(0, h - y - 2):]
         for ln in lines:
@@ -190,6 +196,9 @@ def tui(scr, here=False):
             opts = [("d", "✔ Done (a note for the agent, optional)"), ("s", "Skip")]
             if e.get("tab") and e["at"] == HOST:
                 opts.append(("f", "⇱ Bring the tab to the front"))
+            if e.get("link") and e["at"] == HOST:
+                opts.insert(0, ("l", f"🌐 Open the page, marked: {e['link']['url']}" +
+                                (f" in {e['link']['browser']}" if e["link"].get("browser") else "")))
             opts += [("t", "⌛ Stale: ask the agent whether it still matters"),
                      ("u", "✎ Instructions not enough: ask the agent to rewrite it"),
                      ("b", "▶ Stage it: ask the agent to set it up (or again) in the browser or app"),
@@ -240,6 +249,11 @@ def tui(scr, here=False):
                 with lock:
                     log.append(f"{e['id']}: {said}")
                 continue   # the same errand: now do it
+            elif k == "l":
+                import tabs
+                owner = {x: e["agent"].get(x) for x in ("via", "pane", "repo", "machine")}
+                bg(f"{e['id']} link", lambda e=e, owner=owner: tabs.open_link(e["link"], owner, task_of(e)))
+                continue   # the same errand: the page opens (and its marks appear) while you read it
             elif k == "o":
                 a = e["agent"]
                 said = jump(e["_m"], a.get("pane", ""), a.get("via") or "herdr") if a.get("pane") else "no pane recorded"
@@ -260,6 +274,11 @@ def go(here=False):
     print("\n".join(log) if log else "no changes")
 
 
+def task_of(e):
+    """The work task an errand's link tab belongs to: its --task, else the errand itself."""
+    return e.get("task") or f"errand {e['id']}"
+
+
 def file_errand(at, what, why="", **extra):
     """Write an errand file for this agent (tabs adds "tab"); the errand."""
     e = {"id": os.urandom(2).hex(), "at": at, "what": what, "why": why,
@@ -272,16 +291,29 @@ def file_errand(at, what, why="", **extra):
 
 
 def add(args):
-    at, why, what = None, "", []
+    at, why, what, task, url, browser, points = None, "", [], None, None, None, []
     while args:
         a = args.pop(0)
         if a == "--at" and args: at = args.pop(0)
         elif a == "--why" and args: why = args.pop(0)
+        elif a == "--task" and args: task = args.pop(0)
+        elif a == "--link" and args: url = args.pop(0)
+        elif a == "--browser" and args: browser = args.pop(0)
+        elif a == "--point" and args: points.append(args.pop(0))
         else: what.append(a)
-    if not at or not what:
-        sys.exit("usage: errands add --at HOST [--why TEXT] WHAT")
-    e = file_errand(at, " ".join(what), why)
-    print(f"errand {e['id']}: at {at}: {e['what']}")
+    if not at or not what or (browser or points) and not url:
+        sys.exit(__doc__)
+    extra = {"task": task} if task else {}
+    if url:
+        import tabs
+        link = tabs.link_from(url, browser, points)
+        if why_not := tabs.link_valid(link):
+            sys.exit("errands add: " + why_not)
+        extra["link"] = link
+    e = file_errand(at, " ".join(what), why, **extra)
+    print(f"errand {e['id']}: at {at}: {e['what']}" + (f"\nlink: {url}, opened (and marked) when Ben chooses it; "
+          f"after, `tabs use --browser {browser or 'NAME'} --task \"{task_of(e)}\" --for link {url}` is that tab"
+          if url else ""))
 
 
 def close(eid, note, tell):

@@ -166,11 +166,14 @@ DECIDE_SCHEMA = """{"task": {"id": "story 0.15", "title": "macOS support"},
  "questions": [{"header": "0.15 AC7", "question": "How should 0.15 close?", "multiSelect": false,
    "options": [{"label": "Merge, route to 0.21", "description": "Ships today; the flaky test moves to 0.21", "recommended": true},
                {"label": "Hold 0.15 for green", "description": "Clean close, but blocks 0.16 a day or more"}]}],
+ "link": {"url": "optional: the page the question is about", "browser": "personal",
+          "point": [{"text": "Merge pull request", "label": "this merges it"}, {"sel": "#checks", "label": "the flaky test"}]},
  "repo": "optional: defaults to this folder's git repo"}
 Required: task.id and task.title; context of 2-4 full sentences (Ben answers from the card alone, without your chat);
 each question with 2+ options, each option a description of its tradeoff; exactly one option recommended, or
 "no_recommendation": "why" on the question. Ben can always type his own answer or open your pane: don't add those
-as options. Also write the question out in full in your reply: he may answer in your chat (then run `decide done`).
+as options. "link" (optional): Ben opens that page from the card, in that browser (a name from tabs' browsers
+file), with the "point" targets marked by point-here; leave the tab unopened yourself. Also write the question out in full in your reply: he may answer in your chat (then run `decide done`).
 `decide done` withdraws your question; a new `decide ask` replaces it."""
 
 
@@ -210,6 +213,9 @@ def decide_valid(d):
                     'why you cannot')
         if not isinstance(q.get("multiSelect", False), bool):
             return f'question {i}: "multiSelect" is true or false'
+    if "link" in d:
+        import tabs
+        return tabs.link_valid(d["link"])
     return None
 
 
@@ -553,10 +559,21 @@ def decide_ui(scr, ms):
                 return ("open", None)
             elif c == "s":
                 return ("skip", None)
+            elif c == "l" and any(k == "link" for k, _ in items):
+                return ("link", None)
             elif kind == "opt" and multi and c in (" ", "enter"):
                 ticks ^= {v[0]}
             elif c == "enter":
                 return ("ticks", ticks) if kind == "done" else (kind, v)
+
+    def open_link(d, who):
+        import tabs
+        try:
+            said = tabs.open_link(d["link"], d["agent"], (d.get("task") or {}).get("id") or "decision")
+        except (Exception, SystemExit) as x:   # no browsers file, browser gone: say so, keep the screen
+            said = f"failed ({x})"
+        with lock:
+            log.append(f"{who}: link {said}")
 
     threading.Thread(target=poll, daemon=True).start()
     try:
@@ -600,11 +617,15 @@ def decide_ui(scr, ms):
                     items.append(("done", "✔ Done: send the ticked ones"))
                 if not (multi and d.get("source") == "selector"):  # a typed answer to an open multi-select needs the pane
                     items.append(("type", "✎ Type an answer"))
+                if d.get("link"):
+                    items.append(("link", f"🌐 Open the page, marked (l): {d['link']['url']}" +
+                                  (f" in {d['link']['browser']}" if d["link"].get("browser") else "")))
                 items += [("open", "↗ Open the agent's chat (o)"), ("skip", "Skip")]
                 body = [f"[{q.get('header') or 'question'}]" + (f"  {i + 1}/{len(qs)}" if len(qs) > 1 else ""), q["question"]]
                 if q.get("no_recommendation"):
                     body.append(f"No recommendation: {q['no_recommendation']}")
-                r = ask(head, body, items, multi, cid=ident(a, d, note))
+                while (r := ask(head, body, items, multi, cid=ident(a, d, note))) and r[0] == "link":
+                    threading.Thread(target=open_link, args=(d, who), daemon=True).start()   # then answer this one
                 if r is None:
                     return log
                 if r[0] == "type":
