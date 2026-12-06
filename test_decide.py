@@ -328,6 +328,16 @@ else:
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         open(t.BROWSERS_FILE, "w").write(f"work {port} WORK BROWSER\n")
+        ms = {"": ("here", None), "carbon": ("carbon", "carbon"), "tv": ("tv", "tv")}   # where(): freshest input wins
+        t.machines, real_idle = (lambda: ms), t.idle_ms
+        t.idle_ms = lambda m, _: {"": 4000, "carbon": 12, "tv": None}[m]
+        assert t.where() == "carbon"
+        t.idle_ms = lambda m, _: None
+        assert t.where() == "", "nobody can tell: here"
+        os.environ["TABS_OPEN_ON"] = "tv"
+        assert t.where() == "tv"
+        del os.environ["TABS_OPEN_ON"]
+        t.idle_ms = real_idle
         for _ in range(300):   # a CI runner's Chrome can take 20 s and more to start
             if t.pages(port) and any(t.is_sentinel(p, "WORK BROWSER") for p in t.pages(port)):
                 break
@@ -341,13 +351,13 @@ else:
         owner = {"via": "herdr", "pane": "w9:p9", "repo": "proj", "machine": d.HOST}
         url = f"http://127.0.0.1:{srv.server_address[1]}/login"
         link = t.link_from(url, "work", ["Sign in|click here"])
-        r = t.open_link(link, owner, "story 1.1")
+        r = t.open_link(link, owner, "story 1.1", on="")
         assert r.startswith(f"opened {url} in work") and r.endswith("1: found"), r
-        assert t.open_link(link, owner, "story 1.1").startswith("brought back"), "a second open reuses the tab"
+        assert t.open_link(link, owner, "story 1.1", on="").startswith("brought back"), "a second open reuses the tab"
         assert len([p for p in t.pages(port) if p["url"] == url]) == 1
         e = [e for e in json.load(open(t.FILE)) if e.get("purpose") == "link"]
         assert len(e) == 1 and e[0]["task"] == "story 1.1" and t.mine(e[0], owner), e
-        assert "no browser nope" in t.open_link(dict(link, browser="nope"), owner, "x")
+        assert "no browser nope" in t.open_link(dict(link, browser="nope"), owner, "x", on="")
     finally:
         ch.kill(); srv.shutdown()
 print("ok")

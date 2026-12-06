@@ -77,6 +77,9 @@ numbered by [point-here](https://github.com/Benjmhart/point-here) (`TEXT|LABEL` 
 by selector; tried again for 15 s for pages that draw late). The tab belongs to the agent that left the link (its
 task, purpose `link`), so `tabs use --task T --for link URL` finds it afterwards and `tabs close --task` clears it.
 point.js comes from the installed point-here plugin, or `$POINT_HERE_JS`; without it the page opens unmarked.
+It opens on the machine you are at, not necessarily the one running the screen: the one whose keyboard or mouse
+was used last (`xprintidle` on each machine), so a screen you reach over ssh from your laptop opens the page in the
+laptop's browser (by the same name, from that machine's browsers file). `TABS_OPEN_ON=MACHINE` picks one instead.
 
 On the screen, each errand offers: **done** (with a note for the agent), **skip**, **stale** (ask the agent whether it
 still matters), **unclear** (ask the agent to rewrite it, with what is missing), **open the page** (`l`, when it has a link), **stage it** (ask the agent to set it

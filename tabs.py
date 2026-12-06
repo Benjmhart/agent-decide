@@ -16,6 +16,9 @@
   tabs close --task ID             close all of this agent's tabs for that task (the task is done)
   tabs hook                        Claude Code PreToolUse hook on browser tools (the plugin's): once per session, an
                                    agent that owns no tab is told to claim one with `tabs use`. Never blocks.
+  tabs open-link JSON              {"link", "owner", "task"}: open an errand's or decision's link here (another
+                                   machine's decide or errands sends it: the human's keyboard was used here last;
+                                   $TABS_OPEN_ON=MACHINE picks the machine instead)
   tabs sweep [--dry-run] [--days N]   ask about owned tabs idle N days (default 3) or whose agent is gone; close
                                    those still untouched 24 h after. Run it hourly (cron, a systemd timer).
 
@@ -26,12 +29,13 @@ the title (or its start) of a tab the browser's own start script opens to mark w
 the browser was started some other way, and nothing opens, claims, closes or activates a tab in it. Owners are kept
 in ~/.local/state/tabs/owners.json. Standard library only.
 """
-import base64, contextlib, glob, json, os, re, socket, sys, time, urllib.error, urllib.parse, urllib.request
+import base64, contextlib, glob, json, os, re, shlex, socket, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 try:
     import fcntl
 except ImportError:  # Windows: no lock; two agents writing at once may lose one's change
     fcntl = None
-from decide import HOST, STATE_ROOT, connect, git_repo, machines, submit, whoami
+from decide import HOST, SSH, STATE_ROOT, connect, git_repo, machines, submit, whoami
 import errands
 
 BROWSERS_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "decide", "browsers")
@@ -276,11 +280,45 @@ def link_valid(link):
     return None
 
 
-def open_link(link, owner, task):
+IDLE = 'DISPLAY="${DISPLAY:-:0}" xprintidle'
+
+
+def idle_ms(m, ms):
+    """Milliseconds since machine m's keyboard or mouse was last used (X only), or None when it can't tell."""
+    cmd = ["sh", "-c", IDLE] if not m else SSH + [ms[m][1], IDLE]
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired, ValueError):
+        return int(subprocess.run(cmd, capture_output=True, text=True, timeout=8, stdin=subprocess.DEVNULL).stdout)
+    return None
+
+
+def where():
+    """The machine the human is at: $TABS_OPEN_ON (a machine name), else the one whose keyboard or mouse was used last
+    (they just pressed a key there, maybe in a terminal ssh'd into this one); "" (here) when none can tell."""
+    ms = machines()
+    if os.environ.get("TABS_OPEN_ON"):
+        return label(os.environ["TABS_OPEN_ON"], lambda: ms) or ""
+    with ThreadPoolExecutor(len(ms)) as ex:
+        idle = dict(zip(ms, ex.map(lambda m: idle_ms(m, ms), ms)))
+    known = {m: i for m, i in idle.items() if i is not None}
+    return min(known, key=known.get) if known else ""
+
+
+def open_link(link, owner, task, on=None):
     """The human chose to open an errand's or a decision's link: open its page in its browser (sentinel checked), as a
     tab of the agent that left it (task, purpose "link"; its `tabs use --task T --for link URL` finds it), bring it to
-    the front, and mark its points with point-here once the page has loaded. A second open reuses the tab. Returns
-    what happened, as text."""
+    the front, and mark its points with point-here once the page has loaded. A second open reuses the tab. It opens
+    on the machine the human is at (where(); on="" forces here), through that machine's own `tabs`. Returns what
+    happened, as text."""
+    on = where() if on is None else on
+    if on:
+        ms = machines()
+        arg = json.dumps({"link": link, "owner": owner, "task": task})
+        try:
+            r = subprocess.run(SSH + [ms[on][1], 'PATH="$HOME/.local/bin:$PATH" tabs open-link ' + shlex.quote(arg)],
+                               capture_output=True, text=True, timeout=45, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            return f"on {on}: no answer in 45 s"
+        return f"on {on}: " + (r.stdout.strip() or r.stderr.strip() or f"tabs open-link failed ({r.returncode})")
     with state() as (bs, live, st):
         b = link.get("browser") or next(iter(bs))
         if b not in bs:
@@ -502,6 +540,9 @@ def main(a):
         return show(me())
     if cmd == "check" and len(a) <= 2:
         return check(a[1] if len(a) > 1 else None)
+    if cmd == "open-link" and len(a) == 2:   # another machine's decide or errands, the human being here
+        x = json.loads(a[1])
+        return print(open_link(x["link"], x["owner"], x["task"], on=""))
     if cmd == "sweep" and len(a) == 1 and days.isdigit():
         return sweep(dry, int(days))
     if cmd in ("open", "use") and len(a) == 2 and (task or cmd == "open"):
