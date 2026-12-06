@@ -172,6 +172,18 @@ try:
 finally:
     e.machines, e.submit = _ms, _sub
     os.environ.pop("HERDR_PANE_ID")
+# at-desk (fleet 71): the freshest input wins, "away" past 10 min, "unknown" when none can tell; answers kept 20 s
+import at_desk as ad
+assert ad.freshest({"beast": 4000, "carbon": 12, "tv": None}) == "carbon" and ad.freshest({"tv": None}) is None
+_im, calls = ad.idle_ms, []
+ad.idle_ms = lambda m, ms: calls.append(m) or {"": 700000, "micro": None}[m]
+ms_ = {"": (d.HOST, None), "micro": ("micro", "m")}; _am, ad.machines = ad.machines, lambda: ms_
+with contextlib.redirect_stdout(io.StringIO()) as o:
+    assert ad.main([]) == 1 and ad.main(["--all"]) == 0
+assert o.getvalue().split("\n")[0] == "away" and "micro" in o.getvalue() and "?" in o.getvalue(), o.getvalue()
+assert len(calls) == 2, "the second run used the cache"
+assert ad.idle_all(ms_, keep=0) and len(calls) == 4
+ad.idle_ms, ad.machines = _im, _am
 assert d.from_time("2026-12-09 09:00").startswith("2026-12-09T09:00:00") and d.from_time("soon") is None
 assert d.later({"from": d.from_time("2999-01-01")}) and not d.later({"from": d.from_time("2001-01-01")}) and not d.later({})
 
@@ -355,15 +367,15 @@ else:
     try:
         open(t.BROWSERS_FILE, "w").write(f"work {port} WORK BROWSER\n")
         ms = {"": ("here", None), "carbon": ("carbon", "carbon"), "tv": ("tv", "tv")}   # where(): freshest input wins
-        t.machines, real_idle = (lambda: ms), t.idle_ms
-        t.idle_ms = lambda m, _: {"": 4000, "carbon": 12, "tv": None}[m]
+        t.machines, real_idle = (lambda: ms), t.at_desk.idle_all
+        t.at_desk.idle_all = lambda ms, keep: {"here": 4000, "carbon": 12, "tv": None}
         assert t.where() == "carbon"
-        t.idle_ms = lambda m, _: None
+        t.at_desk.idle_all = lambda ms, keep: {"here": None, "carbon": None}
         assert t.where() == "", "nobody can tell: here"
         os.environ["TABS_OPEN_ON"] = "tv"
         assert t.where() == "tv"
         del os.environ["TABS_OPEN_ON"]
-        t.idle_ms = real_idle
+        t.at_desk.idle_all = real_idle
         for _ in range(300):   # a CI runner's Chrome can take 20 s and more to start
             if t.pages(port) and any(t.is_sentinel(p, "WORK BROWSER") for p in t.pages(port)):
                 break

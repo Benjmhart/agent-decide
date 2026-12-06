@@ -56,6 +56,11 @@ instead of remembering to later.
 `errands done` on their side prompts you with `[errands] ... did ...`: carry on from there. `errands drop <id>` yours
 when it stops mattering. A decision is never an errand, and an errand is never left to your reply alone.
 
+## Which machine they are at: `at-desk`
+
+`at-desk` prints the machine whose keyboard or mouse was used last (or `away` / `unknown`, non-zero exit). Use it
+instead of guessing: the host for `sudo-from`, for `errands add --at`, for a browser you stage for them.
+
 ## The browser: `tabs`, per work task
 
 1. **The right browser.** `tabs check` (or `tabs check NAME`). Each browser in `~/.config/decide/browsers` can name a

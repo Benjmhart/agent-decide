@@ -155,6 +155,19 @@ Limits: only browsers on this machine's 127.0.0.1 debug ports (run `tabs` where 
 without a debug port are invisible; Chrome's DevTools HTTP endpoints only, so the 👉 shows in `tabs` and errands,
 not on the tab's title in the browser.
 
+## at-desk: which machine you are at
+
+```
+at-desk            # carbon       (or "away", exit 1: nothing used for 10 min; "unknown", exit 2: none can tell)
+at-desk --all      # each machine and how long since its last keyboard or mouse input
+h=$(at-desk) && ssh "$h" ...      # a script or agent acts where you sit: sudo there, stage a browser there
+```
+
+It asks every machine decide knows at once (`xprintidle` here and over ssh) and the freshest input wins, so it follows
+you from desk to laptop without being told; answers are kept 20 s. The `l` key uses it to open a link where you are.
+X only: Wayland, Windows and phones read as can't tell. Anything that resets the X idle timer on its own (a video
+player keeping the screen awake, e.g. mpv without `--stop-screensaver=no`) makes that machine look always in use.
+
 ## How the pieces fit: the agent-decide plugin
 
 The three tools are one workflow for an agent that needs its human: a **decision** goes to `decide ask` (and is
@@ -203,6 +216,7 @@ multiplexer or agent host in any language and put it on PATH.
 git clone https://github.com/Benjmhart/agent-decide && ln -s "$PWD/agent-decide/decide.py" ~/.local/bin/decide
 ln -s "$PWD/agent-decide/errands.py" ~/.local/bin/errands
 ln -s "$PWD/agent-decide/tabs.py" ~/.local/bin/tabs
+ln -s "$PWD/agent-decide/at_desk.py" ~/.local/bin/at-desk
 ln -s "$PWD"/agent-decide/connectors/decide-connector-* ~/.local/bin/   # or only the ones you use
 decide hooks      # optional: AskUserQuestion questions too (Claude Code sessions pick it up when they restart)
 ```

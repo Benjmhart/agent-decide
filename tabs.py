@@ -30,7 +30,7 @@ the browser was started some other way, and nothing opens, claims, closes or act
 in ~/.local/state/tabs/owners.json. Standard library only.
 """
 import base64, contextlib, glob, json, os, re, shlex, socket, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
-from concurrent.futures import ThreadPoolExecutor
+import at_desk
 try:
     import fcntl
 except ImportError:  # Windows: no lock; two agents writing at once may lose one's change
@@ -280,27 +280,14 @@ def link_valid(link):
     return None
 
 
-IDLE = 'DISPLAY="${DISPLAY:-:0}" xprintidle'
-
-
-def idle_ms(m, ms):
-    """Milliseconds since machine m's keyboard or mouse was last used (X only), or None when it can't tell."""
-    cmd = ["sh", "-c", IDLE] if not m else SSH + [ms[m][1], IDLE]
-    with contextlib.suppress(OSError, subprocess.TimeoutExpired, ValueError):
-        return int(subprocess.run(cmd, capture_output=True, text=True, timeout=8, stdin=subprocess.DEVNULL).stdout)
-    return None
-
-
 def where():
     """The machine the human is at: $TABS_OPEN_ON (a machine name), else the one whose keyboard or mouse was used last
-    (they just pressed a key there, maybe in a terminal ssh'd into this one); "" (here) when none can tell."""
+    (they just pressed a key there, maybe in a terminal ssh'd into this one; at-desk); "" (here) when none can tell."""
     ms = machines()
     if os.environ.get("TABS_OPEN_ON"):
         return label(os.environ["TABS_OPEN_ON"], lambda: ms) or ""
-    with ThreadPoolExecutor(len(ms)) as ex:
-        idle = dict(zip(ms, ex.map(lambda m: idle_ms(m, ms), ms)))
-    known = {m: i for m, i in idle.items() if i is not None}
-    return min(known, key=known.get) if known else ""
+    h = at_desk.freshest(at_desk.idle_all(ms, keep=3))   # a key was just pressed: a fresh answer
+    return (label(h, lambda: ms) or "") if h else ""
 
 
 def open_link(link, owner, task, on=None):
