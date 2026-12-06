@@ -328,10 +328,12 @@ else:
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         open(t.BROWSERS_FILE, "w").write(f"work {port} WORK BROWSER\n")
-        for _ in range(100):
+        for _ in range(300):   # a CI runner's Chrome can take 20 s and more to start
             if t.pages(port) and any(t.is_sentinel(p, "WORK BROWSER") for p in t.pages(port)):
                 break
             time.sleep(0.2)
+        else:
+            raise SystemExit(f"{CHROME} did not start in 60 s")
         stub = os.path.join(tempfile.mkdtemp(), "point.js")   # stands in for point-here's: reports what it found
         open(stub, "w").write("window.pointHere = (ts) => ts.map((x, i) => `${i + 1}: ` + (document.body.innerText"
                               ".includes(x.text) ? 'found' : 'not found')).join('\\n');")
