@@ -232,7 +232,7 @@ def tui(scr, here=False, back=0):
             opts += [("t", "⌛ Stale: ask the agent whether it still matters"),
                      ("u", "✎ Instructions not enough: ask the agent to rewrite it"),
                      ("b", "▶ Stage it: ask the agent to set it up (or again) in the browser or app"),
-                     ("m", "✉ Message the agent (\"step 1 done, automate the rest if you can\"); it stays open"),
+                     ("m", "✉ Message the agent"),
                      ("x", "✖ Drop: no longer needed (nobody is told)"), ("o", "↗ Open the agent's chat")]
         else:
             opts = [("s", "Next (a script: run it; its .log takes it off the list)")]

@@ -95,8 +95,7 @@ before. `errands list` names the hidden ones on a last "later" line; `errands do
 
 On the screen, each errand offers: **done** (with a note for the agent), **skip**, **stale** (ask the agent whether it
 still matters), **unclear** (ask the agent to rewrite it, with what is missing), **open the page** (`l`, when it has a link), **stage it** (ask the agent to set it
-up in the browser or app, or again), **message** (one line to the agent, e.g. "step 1 done, automate the rest if you
-can"; the errand stays), **drop**, and **open the agent's chat**. The ones that prompt the agent do it in the
+up in the browser or app, or again), **message** (one line to the agent; the errand stays), **drop**, and **open the agent's chat**. The ones that prompt the agent do it in the
 background and move on to the next errand. `p` goes back one, past this run's into the ones you closed before
 (`errands again` starts there): one done or dropped by mistake can be **reopened**, filed again as it was, its agent
 told when it had heard "done".
