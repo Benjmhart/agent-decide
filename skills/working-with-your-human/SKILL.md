@@ -45,7 +45,10 @@ errands add --at <machine> --why "story 3.2: the deploy token" --task "story 3.2
   --point "Generate token|click this last" --point "css:#scopes|tick repo and workflow" "make a token, paste it to me"
 ```
 
-More than one page? Give `--link` again for each, its `--browser` and `--point`s after it. `--point` targets are what they see: visible text (`TEXT|LABEL`), or `css:SELECTOR|LABEL`; numbered in that order. A
+More than one page? Give `--link` again for each, its `--browser`, `--point`s and `--js` after it. A form to fill?
+`--js 'await fill("Token name", "deploy"); await fill("css:#scope-repo", true)'` (or `--js @file.js`) runs in the page
+as they open it: `fill(FIELD, VALUE)` finds a field by label, placeholder, name or `css:SELECTOR`, waits for it, and
+sets it as typing would. Fill everything you can; never submit: the last click is theirs (point at it). `--point` targets are what they see: visible text (`TEXT|LABEL`), or `css:SELECTOR|LABEL`; numbered in that order. A
 decision can carry the same as `"link": {"url", "browser", "point": [{"text"|"sel", "label"}]}` in `decide ask`.
 After they open it, the tab is yours: `tabs use --browser <name> --task "story 3.2" --for link URL` returns it.
 

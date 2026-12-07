@@ -168,14 +168,16 @@ DECIDE_SCHEMA = """{"task": {"id": "story 0.15", "title": "macOS support"},
    "options": [{"label": "Merge, route to 0.21", "description": "Ships today; the flaky test moves to 0.21", "recommended": true},
                {"label": "Hold 0.15 for green", "description": "Clean close, but blocks 0.16 a day or more"}]}],
  "link": {"url": "optional: the page the question is about", "browser": "personal",
-          "point": [{"text": "Merge pull request", "label": "this merges it"}, {"sel": "#checks", "label": "the flaky test"}]},
+          "point": [{"text": "Merge pull request", "label": "this merges it"}, {"sel": "#checks", "label": "the flaky test"}],
+          "js": "optional: run in the page as it opens, e.g. await fill('Title', 'Fix the flaky test')"},
  "from": "optional: 2026-12-09 or 2026-12-09 09:00: hidden from Ben until then (when it becomes relevant)",
  "repo": "optional: defaults to this folder's git repo"}
 Required: task.id and task.title; context of 2-4 full sentences (Ben answers from the card alone, without your chat);
 each question with 2+ options, each option a description of its tradeoff; exactly one option recommended, or
 "no_recommendation": "why" on the question. Ben can always type his own answer or open your pane: don't add those
 as options. "link" (optional): Ben opens that page from the card, in that browser (a name from tabs' browsers
-file), with the "point" targets marked by point-here; leave the tab unopened yourself. Also write the question out in full in your reply: he may answer in your chat (then run `decide done`).
+file), with the "point" targets marked by point-here and "js" run first (fill(FIELD, VALUE) in scope: FIELD a label,
+placeholder, name or "css:SELECTOR"; fill the form, leave submitting to Ben); leave the tab unopened yourself. Also write the question out in full in your reply: he may answer in your chat (then run `decide done`).
 `decide done` withdraws your question; a new `decide ask` replaces it."""
 
 

@@ -1,6 +1,6 @@
 {
   "name": "agent-decide",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "How an agent works with its human: decisions with decide, hands-on tasks with errands, browser tabs per work task with tabs (sentinel-checked profiles), and point-here to show where.",
   "author": { "name": "Benjmhart" },
   "license": "MIT"

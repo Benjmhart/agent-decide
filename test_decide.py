@@ -372,11 +372,12 @@ assert L == {"url": "https://x.test/login", "browser": "work", "point": [{"text"
 assert t.link_valid(L) is None and t.link_valid({"url": "x.test"}) and t.link_valid({"url": "https://a", "point": [{}]})
 assert d.decide_valid(dict(good, link={"url": "ftp://a"})) and d.decide_valid(dict(good, link=L)) is None
 # several pages for one errand (Ben 2026-12-07): each --link takes the --browser/--point after it
+JSF = os.path.join(tempfile.mkdtemp(), "fill.js"); open(JSF, "w").write('await fill("Name", "Ben")')
 os.environ["HERDR_PANE_ID"] = "w4:p1"
 with contextlib.redirect_stdout(io.StringIO()) as o:
-    e.add(["--at", d.HOST, "--link", "https://a.test/", "--browser", "work", "--point", "Go", "--link", "https://b.test/", "do", "both"])
+    e.add(["--at", d.HOST, "--link", "https://a.test/", "--browser", "work", "--point", "Go", "--link", "https://b.test/", "--js", "@" + JSF, "do", "both"])
 j = json.load(open(os.path.join(e.DIR, o.getvalue().split()[1].rstrip(":") + ".json")))
-assert e.links_of(j) == [{"url": "https://a.test/", "browser": "work", "point": [{"text": "Go"}]}, {"url": "https://b.test/"}], j
+assert e.links_of(j) == [{"url": "https://a.test/", "browser": "work", "point": [{"text": "Go"}]}, {"url": "https://b.test/", "js": 'await fill("Name", "Ben")'}], j
 assert e.links_of({"link": L}) == [L] and e.links_of({}) == []
 _ms, e.machines = e.machines, (lambda: {"": (d.HOST, None)})
 with contextlib.redirect_stdout(io.StringIO()) as o:
@@ -393,7 +394,7 @@ if not CHROME:
     print("skipped the browser test: no Chromium")
 else:
     PAGE = b"""<title>Login</title><body>Welcome<script>setTimeout(() => document.body.insertAdjacentHTML("beforeend",
-               "<button>Sign in</button>"), 1500)</script>"""   # the button comes late, as on a real sign-in page
+               "<button>Sign in</button><label>Your name <input id=n></label><input type=checkbox name=ok>"), 1500)</script>"""   # the button comes late, as on a real sign-in page
     class H(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             self.send_response(200); self.send_header("content-type", "text/html"); self.end_headers(); self.wfile.write(PAGE)
@@ -438,6 +439,13 @@ else:
         e = [e for e in json.load(open(t.FILE)) if e.get("purpose") == "link"]
         assert len(e) == 1 and e[0]["task"] == "story 1.1" and t.mine(e[0], owner), e
         assert "no browser nope" in t.open_link(dict(link, browser="nope"), owner, "x", on="")
+        # the agent's code fills the form as it opens (Ben 2026-12-07), fields found by label or name as they appear
+        js = 'await fill("your name", "Ben"); await fill("ok", true); return document.querySelector("#n").value + "/" + document.querySelector("[name=ok]").checked'
+        r = t.open_link(t.link_from(url + "?f", "work", js=js), owner, "story 1.1", on="")
+        assert "js: Ben/true" in r, r
+        r = t.open_link(t.link_from(url + "?g", "work", js='await fill("css:#none", "x", 500)'), owner, "story 1.1", on="")
+        assert "js failed" in r and "no field css:#none" in r, r
+        assert t.link_valid({"url": "https://a", "js": ""}) and t.link_valid({"url": "https://a", "js": "1"}) is None
     finally:
         ch.kill(); srv.shutdown()
 print("ok")

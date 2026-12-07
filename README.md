@@ -76,7 +76,12 @@ errands add --at beast --why "story 4.2: the deploy token" --task "story 4.2" \
 and left. Nothing opens until you choose **open the page** (`l`) on the errands or decide screen: then it opens in the
 named browser (its sentinel checked), comes to the front, and once it has loaded the `--point` targets are boxed and
 numbered by [point-here](https://github.com/Benjmhart/point-here) (`TEXT|LABEL` by visible text, `css:SELECTOR|LABEL`
-by selector; tried again for 15 s for pages that draw late). A job over several pages gives `--link` again for each,
+by selector; tried again for 15 s for pages that draw late). **Filled in for you:** `--js CODE` (or `--js @file.js`) runs
+the agent's code in the page as it opens, before the marks, with `fill(FIELD, VALUE)` in scope: FIELD a label's text,
+a placeholder, aria-label or name, or `css:SELECTOR`, waited for up to 10 s; the value is set as typing would set it
+(a checkbox or radio ticked to match `true`/`false`), e.g. `--js 'await fill("Token name", "deploy"); await
+fill("repo", true)'`. The form is filled; submitting stays yours. `"js"` does the same in a decision's link.
+A job over several pages gives `--link` again for each,
 its own `--browser` and `--point`s after it; `l` then opens them all, each in its own tab, or pick one. The tab belongs to the agent that left the link (its
 task, purpose `link`), so `tabs use --task T --for link URL` finds it afterwards and `tabs close --task` clears it.
 point.js comes from the installed point-here plugin, or `$POINT_HERE_JS`; without it the page opens unmarked.

@@ -258,13 +258,14 @@ def ws_eval(port, tid, expr, timeout=10):
         s.close()
 
 
-def link_from(url, browser=None, points=()):
-    """A link from the command line: --point "TEXT|LABEL", "css:SELECTOR|LABEL" (the label is optional)."""
+def link_from(url, browser=None, points=(), js=None):
+    """A link from the command line: --point "TEXT|LABEL", "css:SELECTOR|LABEL" (the label is optional); --js CODE."""
     pts = []
     for x in points:
         what, _, label = x.partition("|")
         pts.append(dict({"sel": what[4:]} if what.startswith("css:") else {"text": what}, **({"label": label} if label else {})))
-    return dict({"url": url}, **({"browser": browser} if browser else {}), **({"point": pts} if pts else {}))
+    return dict({"url": url}, **({"browser": browser} if browser else {}), **({"point": pts} if pts else {}),
+                **({"js": js} if js else {}))
 
 
 def link_valid(link):
@@ -277,7 +278,46 @@ def link_valid(link):
     if not (isinstance(pts, list) and all(isinstance(t, dict) and bool(t.get("text")) != bool(t.get("sel")) and
                                           isinstance(t.get("label", ""), str) for t in pts)):
         return 'link "point" is a list of {"text": ...} or {"sel": ...}, each with an optional "label"'
+    if "js" in link and not (isinstance(link["js"], str) and link["js"].strip()):
+        return 'link "js" is JavaScript run in the page when it opens'
     return None
+
+
+# A link's "js" runs with this in scope (Ben 2026-12-07: "they need to be able to fill out the form when I open the
+# link"). fill(FIELD, VALUE): FIELD is "css:SELECTOR", or a label's text, a placeholder, aria-label or name; waited for
+# up to 10 s; VALUE set as typing would (input and change fire, so React and friends see it), a checkbox or radio
+# ticked to match a boolean. The code's return value is reported.
+FILL = r"""
+const fill = async (field, value, wait = 10000) => {
+  const q = v => CSS.escape(v), t = field.toLowerCase();
+  const find = () => {
+    if (field.startsWith("css:")) return document.querySelector(field.slice(4));
+    for (const l of document.querySelectorAll("label"))
+      if (l.textContent.trim().toLowerCase().includes(t)) { const c = l.control || l.querySelector("input,select,textarea"); if (c) return c; }
+    return document.querySelector(`[placeholder="${q(field)}"],[aria-label="${q(field)}"],[name="${q(field)}"]`);
+  };
+  let el; const end = Date.now() + wait;
+  while (!(el = find())) {
+    if (Date.now() > end) throw new Error("fill: no field " + field);
+    await new Promise(r => setTimeout(r, 250));
+  }
+  if (el.type === "checkbox" || el.type === "radio") { if (el.checked !== !!value) el.click(); return el; }
+  const proto = el instanceof HTMLSelectElement ? HTMLSelectElement : el instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement;
+  Object.getOwnPropertyDescriptor(proto.prototype, "value").set.call(el, value);
+  for (const e of ["input", "change"]) el.dispatchEvent(new Event(e, {bubbles: true}));
+  return el;
+};
+"""
+
+
+def run_js(port, tid, code):
+    """A link's code in its tab, fill() in scope; what it said, for the log."""
+    try:
+        r = ws_eval(port, tid, "(async () => {" + FILL + "const r = await (async () => {\n" + code + "\n})();"
+                    " return r === undefined ? 'ran' : String(r); })()", timeout=30)
+        return f"js: {r}"
+    except (OSError, ValueError) as x:
+        return f"js failed: {x}"
 
 
 def where():
@@ -320,6 +360,14 @@ def open_link(link, owner, task, on=None):
         port = bs[b][0]
         cdp(port, "/json/activate/" + tid)
     said = f"{'brought back' if e else 'opened'} {link['url']} in {b}"
+    if link.get("js"):   # the agent's code first (a form filled), so the marks point at the page as filled
+        end = time.time() + 15
+        while time.time() < end:
+            with contextlib.suppress(OSError, ValueError):
+                if ws_eval(port, tid, "document.readyState") == "complete":
+                    break
+            time.sleep(0.5)
+        said += "; " + run_js(port, tid, link["js"])
     if not link.get("point"):
         return said
     js = point_js()

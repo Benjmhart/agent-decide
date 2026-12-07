@@ -8,11 +8,13 @@ decide is for your decisions, errands for your hands).
   errands again [--here]      the screen from the errand you closed last (p in the screen goes back too): reopen one
                               done or dropped by mistake
   errands list [--here]       the list as text, grouped by machine (what `errands` prints to a pipe or an agent)
-  errands add --at HOST [--why TEXT] [--task ID] [--from WHEN] [--link URL [--browser NAME] [--point "TEXT|LABEL"]...]... WHAT
+  errands add --at HOST [--why TEXT] [--task ID] [--from WHEN] [--link URL [--browser NAME] [--point "TEXT|LABEL"]... [--js CODE|@FILE]]... WHAT
                               an agent: you must do WHAT at HOST (or said you will when you are there). --link: the
                               page it happens on; the screen opens it in that browser when you choose it, the --point
                               targets marked by point-here ("css:SELECTOR|LABEL" for a selector), so no tab waits open.
-                              --link again for another page (each --browser/--point belongs to the --link before it).
+                              --js: JavaScript run in the page as it opens, fill(FIELD, VALUE) in scope (FIELD a label,
+                              placeholder, name or "css:SELECTOR"): the form filled for him; leave submitting to him.
+                              --link again for another page (each --browser/--point/--js belongs to the --link before it).
                               --from 2026-12-09 or "2026-12-09 09:00": hidden until then, when it becomes relevant
   errands done ID [NOTE]      done: removes it and tells the agent that filed it (a prompt), NOTE included
   errands drop ID [REASON]    no longer needed: removes it without telling anyone
@@ -350,10 +352,13 @@ def add(args):
         elif a == "--why" and args: why = args.pop(0)
         elif a == "--task" and args: task = args.pop(0)
         elif a == "--from" and args: frm = args.pop(0)
-        elif a == "--link" and args: ls.append([args.pop(0), None, []])
+        elif a == "--link" and args: ls.append([args.pop(0), None, [], None])
         elif a == "--browser" and args and ls: ls[-1][1] = args.pop(0)
         elif a == "--point" and args and ls: ls[-1][2].append(args.pop(0))
-        elif a in ("--browser", "--point"): sys.exit(f"errands add: {a} belongs to a --link: put it after one")
+        elif a == "--js" and args and ls:
+            code = args.pop(0)
+            ls[-1][3] = open(code[1:], encoding="utf-8").read() if code.startswith("@") else code
+        elif a in ("--browser", "--point", "--js"): sys.exit(f"errands add: {a} belongs to a --link: put it after one")
         else: what.append(a)
     if not at or not what:
         sys.exit(__doc__)
@@ -371,7 +376,7 @@ def add(args):
     e = file_errand(at, " ".join(what), why, **extra)
     print(f"errand {e['id']}: at {at}: {e['what']}" + (f"\nhidden until {e['from']}" if frm else "") + "".join(
           f"\nlink: {u}, opened (and marked) when Ben chooses it; after, `tabs use --browser {b or 'NAME'} "
-          f"--task \"{task_of(e)}\" --for link {u}` is that tab" for u, b, _ in ls))
+          f"--task \"{task_of(e)}\" --for link {u}` is that tab" for u, b, *_ in ls))
 
 
 def close(eid, note, tell):
