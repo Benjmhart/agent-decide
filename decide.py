@@ -3,6 +3,7 @@
 
   decide              the screen: each question in turn, Claude Code question-tool style; o jumps to the agent's chat
   decide ask          an agent: its question for you, JSON on stdin (decide schema shows the format)
+  decide again        the screen over your earlier answers, newest first: answer one again (p in the screen does too)
   decide schema       the JSON format
   decide done         an agent: its question was settled another way (Ben answered in the chat): remove it
   decide hooks [remove]   Claude Code's AskUserQuestion hooks in ~/.claude/settings.json (its questions show up too)
@@ -243,6 +244,30 @@ def from_time(text):
     return (t if t.tzinfo else t.astimezone()).strftime("%Y-%m-%dT%H:%M:%S%z")
 
 
+HISTORY_KEEP = 50
+
+
+def remember(name, entry):
+    """Add to a short history in STATE_ROOT/NAME-history.jsonl (decide's answers, errands' closed errands), so the
+    screens can go back to one. The newest HISTORY_KEEP are kept."""
+    entry = dict(entry, at_time=time.time(), at=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
+    old = history(name)[-(HISTORY_KEEP - 1):]
+    path = os.path.join(STATE_ROOT, f"{name}-history.jsonl")
+    with open(path + ".tmp", "w", encoding="utf-8") as fh:
+        fh.writelines(json.dumps(x, ensure_ascii=False) + "\n" for x in old + [entry])
+    os.replace(path + ".tmp", path)
+
+
+def history(name):
+    """That history, oldest first; unreadable lines are left out."""
+    out = []
+    with contextlib.suppress(OSError):
+        for ln in open(os.path.join(STATE_ROOT, f"{name}-history.jsonl"), encoding="utf-8"):
+            with contextlib.suppress(ValueError):
+                out.append(json.loads(ln))
+    return out
+
+
 def later(x):
     """An errand's or a question's "from" time when it is still ahead (it stays hidden until then), else None."""
     with contextlib.suppress(TypeError, ValueError):
@@ -460,6 +485,8 @@ def decide_send(a, d, answers, ms):
         submit(m, p, via=a["via"], ms=ms, text="[decide] Ben's answer" + (f" ({d['task']['id']})" if d.get("task", {}).get("id") else "") + ":\n"
                + "\n".join(said))
     decide_remove(m, ms, p)
+    with contextlib.suppress(OSError):
+        remember("decide", {"agent": a, "card": d, "said": said})
     for _ in range(12):
         time.sleep(0.5)
         x = next((x for x in agents_on(m, ms, a["via"]) if x["pane_id"] == p), None)
@@ -468,16 +495,33 @@ def decide_send(a, d, answers, ms):
     return "; ".join(said) + ": sent (the agent hasn't started yet)"
 
 
+def decide_resend(h, answers, ms):
+    """A new answer to a question answered before (h, from the history): always a prompt, the earlier answer named, so
+    the agent can undo what it did on it. A message."""
+    a, d = h["agent"], h["card"]
+    said, tid = answer_text(d, answers), (d.get("task") or {}).get("id")
+    submit(a["machine"], a["pane_id"], via=a["via"], ms=ms, text=(
+        "[decide] Ben changes his answer to your earlier question" + (f" ({tid})" if tid else "") + ". He had said: "
+        + "; ".join(h["said"]) + ". Now:\n" + "\n".join(said)
+        + "\nIf you already acted on the earlier answer, undo or adjust what you can, and say what you changed."))
+    with contextlib.suppress(OSError):
+        remember("decide", {"agent": a, "card": d, "said": said})
+    return "; ".join(said) + ": sent as a changed answer"
+
+
 RESTATE_WAIT = 90   # s an agent asked in prose gets to restate it with `decide ask` before it shows as a card
 FOLLOWUP_WAIT = 8   # s decide stays open after the last answer, for the agent's next question
 
 
-def decide_ui(scr, ms):
+def decide_ui(scr, ms, back=0):
     """Each agent's file in turn, each question in it in turn: the recommended option first (★, Enter takes it), the
     others, Type an answer, Open the pane, Skip. Space ticks in a multi-select. q quits. Returns the log.
     Polling and sending run in the background (Ben 2026-12-04: the screen stalled, worst after the last answer): the
     screen redraws every second. An agent that asked in prose is prompted to restate it and shows on a waiting line,
-    not a card, until it does (or RESTATE_WAIT passes); decide closes FOLLOWUP_WAIT s after the queue is done."""
+    not a card, until it does (or RESTATE_WAIT passes); decide closes FOLLOWUP_WAIT s after the queue is done.
+    p goes back a card (Ben 2026-12-07: "no option to go back and re-answer a previous question"): one skipped in this
+    run comes back as it was; one answered (this run's or the history's, newest first) is asked again and the new answer
+    goes as a prompt that names the old one. back: start that many cards back (decide again)."""
     import threading
     curses.curs_set(0)
     curses.use_default_colors()
@@ -516,9 +560,9 @@ def decide_ui(scr, ms):
                     return
                 time.sleep(0.5)
 
-    def send(a, d, answers):
+    def send(a, d, answers, prev=None):
         try:
-            r = decide_send(a, d, answers, ms)
+            r = decide_resend(prev, answers, ms) if prev else decide_send(a, d, answers, ms)
         except (RuntimeError, OSError, subprocess.SubprocessError) as e:
             r = f"not sent ({e})"
         with lock:
@@ -567,7 +611,7 @@ def decide_ui(scr, ms):
                 put(f"{'❯' if i == sel else ' '}   {v}", on)
         put("")
         put(("Enter choose · ↑/↓ move" + (" · space tick" if multi else "") + " · o open the agent's chat · s skip · "
-             if items else "") + "q quit", curses.A_DIM)
+             if items else "") + "p back · q quit", curses.A_DIM)
         st, lg = status()
         for ln in st + lg[-max(0, h - y - 1 - len(st)):]:
             put(ln, curses.A_DIM)
@@ -599,6 +643,8 @@ def decide_ui(scr, ms):
                 return ("open", None)
             elif c == "s":
                 return ("skip", None)
+            elif c == "p":
+                return ("back", None)
             elif c == "l" and any(k == "link" for k, _ in items):
                 return ("link", None)
             elif kind == "opt" and multi and c in (" ", "enter"):
@@ -616,30 +662,63 @@ def decide_ui(scr, ms):
             log.append(f"{who}: link {said}")
 
     threading.Thread(target=poll, daemon=True).start()
+    runs, pos, front = [], back, None   # runs: cards skipped this run; pos 0 is the live queue, n the n-th card back
+
+    def earlier():
+        return sorted(runs + history("decide"), key=lambda h: h.get("at_time", 0), reverse=True)
     try:
         while True:
-            todo = nxt()
-            if not todo:
-                with lock:
-                    busy = S["sending"] or S["restating"] or not S["polls"]
-                    if busy:
-                        S["quiet"] = time.time()
-                    done = not busy and (not seen or time.time() - S["quiet"] > FOLLOWUP_WAIT)
-                if done:
-                    return log
-                show([("decide", curses.A_BOLD)], ["Looking for questions on " + ", ".join(v[0] for v in ms.values()) + "…"
-                      if not S["polls"] else "Nothing to answer right now; checking for follow-ups."], [], 0, set(), False)
-                if key(scr) in ("q", "esc"):
-                    return log
-                continue
-            a, d, note = todo[0]
-            seen.add(ident(a, d, note))
+            prev = None
+            if pos:
+                L = earlier()
+                if not L:
+                    log.append("nothing earlier to go back to")
+                    pos = 0
+                    continue
+                if pos > len(L):
+                    log.append("nothing earlier to go back to")
+                    pos = len(L)
+                h = L[pos - 1]
+                if "skip" in h:   # skipped this run: back in the queue as it was, if it is still open
+                    with lock:
+                        live = any(ident(*c) == h["skip"] for c in S["cards"])
+                    runs.remove(h)
+                    if live:
+                        seen.discard(h["skip"])
+                        front, pos = h["skip"], 0
+                    continue
+                a, d, note, prev = h["agent"], h["card"], "", h
+            else:
+                todo = nxt()
+                if not todo:
+                    with lock:
+                        busy = S["sending"] or S["restating"] or not S["polls"]
+                        if busy:
+                            S["quiet"] = time.time()
+                        done = not busy and (not seen or time.time() - S["quiet"] > FOLLOWUP_WAIT)
+                    if done:
+                        return log
+                    show([("decide", curses.A_BOLD)], ["Looking for questions on " + ", ".join(v[0] for v in ms.values()) + "…"
+                          if not S["polls"] else "Nothing to answer right now; checking for follow-ups. p goes back to an earlier answer."], [], 0, set(), False)
+                    c = key(scr)
+                    if c in ("q", "esc"):
+                        return log
+                    if c == "p":
+                        pos = 1
+                    continue
+                todo.sort(key=lambda c: ident(*c) != front)
+                a, d, note = todo[0]
+                seen.add(ident(a, d, note))
             who = who_of(a)
             if not d:
                 r = ask([(who, curses.A_BOLD)], [note], [("open", "↗ Open the agent's chat"), ("skip", "Skip")],
                         cid=ident(a, d, note))
                 if r is None:
                     return log
+                if r[0] == "back":
+                    seen.discard(ident(a, d, note))
+                    pos = 1
+                    continue
                 said = jump(a["machine"], a["pane_id"], a["via"]) if r[0] == "open" else ""
                 log.append(f"{who}: " + {"open": "opened", "skip": "skipped", "gone": "no longer waiting"}[r[0]]
                            + (f" ({said})" if said else ""))
@@ -647,16 +726,20 @@ def decide_ui(scr, ms):
             t = d.get("task") or {}
             head = [((f"[{t.get('id')}] {t.get('title')}  ·  " if t.get("id") else "") + who +
                      (f"  ·  asked {when(d.get('asked_at'))}" if when(d.get("asked_at")) else ""), curses.A_BOLD)]
+            if prev:
+                head.append((f"↺ Answered {when(prev.get('at')) or 'earlier'}: " + "; ".join(prev["said"])
+                             + ". A new answer goes to the agent as a change (s: forward, p: further back).", curses.A_BOLD))
             if d.get("context"):
                 head.append((d["context"], 0))
-            answers, qs = [], d["questions"]
-            for i, q in enumerate(qs):
+            answers, qs, i = [], d["questions"], 0
+            while i < len(qs):
+                q = qs[i]
                 multi = bool(q.get("multiSelect"))
                 opts = sorted(enumerate(q["options"], 1), key=lambda x: not x[1].get("recommended"))
                 items = [("opt", x) for x in opts]
                 if multi:
                     items.append(("done", "✔ Done: send the ticked ones"))
-                if not (multi and d.get("source") == "selector"):  # a typed answer to an open multi-select needs the pane
+                if prev or not (multi and d.get("source") == "selector"):  # a typed answer to an open multi-select needs the pane
                     items.append(("type", "✎ Type an answer"))
                 if d.get("link"):
                     items.append(("link", f"🌐 Open the page, marked (l): {d['link']['url']}" +
@@ -665,24 +748,42 @@ def decide_ui(scr, ms):
                 body = [f"[{q.get('header') or 'question'}]" + (f"  {i + 1}/{len(qs)}" if len(qs) > 1 else ""), q["question"]]
                 if q.get("no_recommendation"):
                     body.append(f"No recommendation: {q['no_recommendation']}")
-                while (r := ask(head, body, items, multi, cid=ident(a, d, note))) and r[0] == "link":
+                while (r := ask(head, body, items, multi, cid=None if prev else ident(a, d, note))) and r[0] == "link":
                     threading.Thread(target=open_link, args=(d, who), daemon=True).start()   # then answer this one
                 if r is None:
                     return log
                 if r[0] == "type":
                     text = prompt(scr, "Your answer: ")
                     r = ("typed", text) if text else ("skip", None)
+                if r[0] == "back" and i:   # the card's previous question
+                    answers.pop()
+                    i -= 1
+                    continue
+                if r[0] == "back":
+                    if not prev:
+                        seen.discard(ident(a, d, note))   # unanswered: it stays in the queue
+                    pos += 1
+                    answers = None
+                    break
                 if r[0] in ("open", "skip", "gone"):
                     said = jump(a["machine"], a["pane_id"], a["via"]) if r[0] == "open" else ""
-                    log.append(f"{who}: " + {"open": "opened", "skip": "skipped", "gone": "question withdrawn"}[r[0]]
-                               + (f" ({said})" if said else ""))
+                    if prev:
+                        pos -= 1 if r[0] == "skip" else 0
+                    else:
+                        log.append(f"{who}: " + {"open": "opened", "skip": "skipped", "gone": "question withdrawn"}[r[0]]
+                                   + (f" ({said})" if said else ""))
+                        if r[0] == "skip":
+                            runs.append({"skip": ident(a, d, note), "agent": a, "card": d, "at_time": time.time()})
                     answers = None
                     break
                 answers.append(("pick", r[1][0]) if r[0] == "opt" else r)
+                i += 1
             if answers:
                 with lock:
                     S["sending"] += 1
-                threading.Thread(target=send, args=(a, d, answers), daemon=True).start()
+                threading.Thread(target=send, args=(a, d, answers, prev), daemon=True).start()
+                if prev:
+                    pos -= 1
     finally:
         S["run"] = False
         end = time.time() + 15
@@ -690,10 +791,10 @@ def decide_ui(scr, ms):
             time.sleep(0.2)
 
 
-def decide():
+def decide(back=0):
     if not curses:
         sys.exit("decide needs curses (Windows: py -m pip install windows-curses)")
-    log = curses.wrapper(decide_ui, machines())
+    log = curses.wrapper(decide_ui, machines(), back)
     print("\n".join(log) if log else "decide: no questions waiting")
 
 
@@ -758,6 +859,8 @@ def main(args):
               "Claude sessions pick them up when they (re)start")
     elif cmd == "":
         decide()
+    elif cmd == "again":
+        decide(back=1)
     else:
         sys.exit(__doc__)
 

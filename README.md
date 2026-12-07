@@ -20,11 +20,13 @@ Ship the boss fight at 60 fps with simpler particles, or hold for the full parti
     ✎ Type an answer
     ↗ Open the agent's chat (o)
     Skip
-Enter choose · ↑/↓ move · o open the agent's chat · s skip · q quit
+Enter choose · ↑/↓ move · o open the agent's chat · s skip · p back · q quit
 ```
 
 The agent's recommendation comes first (★), so Enter takes it. Type your own answer, or press `o` to jump to the
-agent's chat when you need more context. Agents are reached through connectors: [herdr](https://herdr.dev) and tmux
+agent's chat when you need more context. Changed your mind? `p` goes back a question, then a card: one you
+skipped comes back as it was, and one you answered (this time or before: `decide again` starts there) takes a new
+answer, which reaches the agent as a change, naming what you said before so it can undo what it did on it. Agents are reached through connectors: [herdr](https://herdr.dev) and tmux
 ship here, and anything else can have one.
 
 ## How questions get there
@@ -74,7 +76,8 @@ errands add --at beast --why "story 4.2: the deploy token" --task "story 4.2" \
 and left. Nothing opens until you choose **open the page** (`l`) on the errands or decide screen: then it opens in the
 named browser (its sentinel checked), comes to the front, and once it has loaded the `--point` targets are boxed and
 numbered by [point-here](https://github.com/Benjmhart/point-here) (`TEXT|LABEL` by visible text, `css:SELECTOR|LABEL`
-by selector; tried again for 15 s for pages that draw late). The tab belongs to the agent that left the link (its
+by selector; tried again for 15 s for pages that draw late). A job over several pages gives `--link` again for each,
+its own `--browser` and `--point`s after it; `l` then opens them all, each in its own tab, or pick one. The tab belongs to the agent that left the link (its
 task, purpose `link`), so `tabs use --task T --for link URL` finds it afterwards and `tabs close --task` clears it.
 point.js comes from the installed point-here plugin, or `$POINT_HERE_JS`; without it the page opens unmarked.
 It opens on the machine you are at, not necessarily the one running the screen: the one whose keyboard or mouse
@@ -89,7 +92,9 @@ On the screen, each errand offers: **done** (with a note for the agent), **skip*
 still matters), **unclear** (ask the agent to rewrite it, with what is missing), **open the page** (`l`, when it has a link), **stage it** (ask the agent to set it
 up in the browser or app, or again), **message** (one line to the agent, e.g. "step 1 done, automate the rest if you
 can"; the errand stays), **drop**, and **open the agent's chat**. The ones that prompt the agent do it in the
-background and move on to the next errand.
+background and move on to the next errand. `p` goes back one, past this run's into the ones you closed before
+(`errands again` starts there): one done or dropped by mistake can be **reopened**, filed again as it was, its agent
+told when it had heard "done".
 
 One file per errand in `~/.local/state/errands/` on the filing agent's machine. It also lists scripts waiting for
 you to run: each `*.sh` in `$ERRANDS_SCRIPTS` (default `$OPS`) with a `# NEEDS-BEN: why` line and no `.log` beside

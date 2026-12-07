@@ -103,6 +103,21 @@ mine = d.install_hooks({"hooks": {"Stop": [{"hooks": [{"type": "command", "comma
 assert mine == d.install_hooks(json.loads(json.dumps(mine)))
 assert sum(len(m["hooks"]) for ev in mine["hooks"].values() for m in ev) == 5
 assert d.install_hooks(mine, remove=True) == {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "other"}]}]}}
+# history: newest HISTORY_KEEP kept; a changed answer goes as a prompt naming the old one, and is kept too
+for k in range(d.HISTORY_KEEP + 5):
+    d.remember("t", {"n": k})
+assert [h["n"] for h in d.history("t")] == list(range(5, d.HISTORY_KEEP + 5)) and "at" in d.history("t")[0]
+_sub, got = d.submit, []
+d.submit = lambda m, p, via=None, ms=None, text=None: got.append((m, p, via, text))
+try:
+    h = {"agent": {"machine": "", "pane_id": "w1:p2", "via": "herdr"}, "card": good, "said": ["0.15 AC7: Merge"]}
+    r = d.decide_resend(h, [("pick", 2)], {})
+    assert r == "0.15 AC7: Hold: sent as a changed answer", r
+    assert got[0][:3] == ("", "w1:p2", "herdr") and "(story 0.15)" in got[0][3] and "He had said: 0.15 AC7: Merge. Now:\n0.15 AC7: Hold" in got[0][3], got
+    assert d.history("decide")[-1]["said"] == ["0.15 AC7: Hold"]
+finally:
+    d.submit = _sub
+
 # errands: add writes <id>.json with the agent; the list shows it under its machine, and a waiting script (a
 # NEEDS-BEN line, no .log yet); done removes it and prompts the agent that filed it; drop removes it silently
 import contextlib, io
@@ -169,6 +184,17 @@ try:
     with contextlib.redirect_stdout(io.StringIO()), contextlib.suppress(SystemExit):
         e.add(["--at", d.HOST, "--from", "next tuesday", "x"])
     assert not os.listdir(e.DIR), "an unreadable --from files nothing"
+    # p goes back (Ben 2026-12-07: "no option to go back and re-answer a previous question"): closed errands are
+    # kept in a history; reopen files one again as it was, and one marked done tells its agent
+    hist = e.history("errands")
+    assert [h["closed"] for h in hist][:2] == ["done", "dropped"] and hist[0]["errand"]["id"] and "_closed" not in hist[0]["errand"], hist
+    x = dict(hist[0]["errand"], _closed="done", _closed_at=hist[0]["at"])
+    n0 = len(sent)
+    assert e.reopen(x, ms_).startswith("reopened; told") and "_closed" not in x
+    j = json.load(open(os.path.join(e.DIR, x["id"] + ".json")))
+    assert j["what"] == x["what"] and "_m" not in j and len(sent) == n0 + 1 and "reopened errand" in sent[-1][3], (j, sent[-1])
+    assert e.reopen(dict(x, _closed="dropped"), ms_) == "reopened" and len(sent) == n0 + 1, "a dropped one tells nobody"
+    os.remove(os.path.join(e.DIR, x["id"] + ".json"))
 finally:
     e.machines, e.submit = _ms, _sub
     os.environ.pop("HERDR_PANE_ID")
@@ -345,6 +371,22 @@ assert L == {"url": "https://x.test/login", "browser": "work", "point": [{"text"
              {"sel": "#otp", "label": "the code"}, {"text": "Help"}]}, L
 assert t.link_valid(L) is None and t.link_valid({"url": "x.test"}) and t.link_valid({"url": "https://a", "point": [{}]})
 assert d.decide_valid(dict(good, link={"url": "ftp://a"})) and d.decide_valid(dict(good, link=L)) is None
+# several pages for one errand (Ben 2026-12-07): each --link takes the --browser/--point after it
+os.environ["HERDR_PANE_ID"] = "w4:p1"
+with contextlib.redirect_stdout(io.StringIO()) as o:
+    e.add(["--at", d.HOST, "--link", "https://a.test/", "--browser", "work", "--point", "Go", "--link", "https://b.test/", "do", "both"])
+j = json.load(open(os.path.join(e.DIR, o.getvalue().split()[1].rstrip(":") + ".json")))
+assert e.links_of(j) == [{"url": "https://a.test/", "browser": "work", "point": [{"text": "Go"}]}, {"url": "https://b.test/"}], j
+assert e.links_of({"link": L}) == [L] and e.links_of({}) == []
+_ms, e.machines = e.machines, (lambda: {"": (d.HOST, None)})
+with contextlib.redirect_stdout(io.StringIO()) as o:
+    e.show()
+e.machines = _ms
+assert "Link: https://a.test/ in work" in o.getvalue() and "Link: https://b.test/" in o.getvalue(), o.getvalue()
+with contextlib.suppress(SystemExit), contextlib.redirect_stdout(io.StringIO()):
+    e.add(["--at", d.HOST, "--browser", "work", "x"])
+assert len(os.listdir(e.DIR)) == 1, "a --browser before any --link files nothing"
+os.remove(os.path.join(e.DIR, j["id"] + ".json")); os.environ.pop("HERDR_PANE_ID")
 import shutil, socket, threading, time, http.server
 CHROME = os.environ.get("CHROME") or shutil.which("chromium") or shutil.which("google-chrome-stable") or shutil.which("google-chrome")
 if not CHROME:

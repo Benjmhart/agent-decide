@@ -5,11 +5,14 @@ decide is for your decisions, errands for your hands).
   errands [--here]            the screen: each errand in turn (this machine's first; --here: only those): done, skip,
                               stale, unclear, stage it or a message (each prompts the agent that filed it, then the next), drop,
                               open the agent's chat
+  errands again [--here]      the screen from the errand you closed last (p in the screen goes back too): reopen one
+                              done or dropped by mistake
   errands list [--here]       the list as text, grouped by machine (what `errands` prints to a pipe or an agent)
-  errands add --at HOST [--why TEXT] [--task ID] [--from WHEN] [--link URL [--browser NAME] [--point "TEXT|LABEL"]...] WHAT
+  errands add --at HOST [--why TEXT] [--task ID] [--from WHEN] [--link URL [--browser NAME] [--point "TEXT|LABEL"]...]... WHAT
                               an agent: you must do WHAT at HOST (or said you will when you are there). --link: the
                               page it happens on; the screen opens it in that browser when you choose it, the --point
                               targets marked by point-here ("css:SELECTOR|LABEL" for a selector), so no tab waits open.
+                              --link again for another page (each --browser/--point belongs to the --link before it).
                               --from 2026-12-09 or "2026-12-09 09:00": hidden until then, when it becomes relevant
   errands done ID [NOTE]      done: removes it and tells the agent that filed it (a prompt), NOTE included
   errands drop ID [REASON]    no longer needed: removes it without telling anyone
@@ -19,7 +22,7 @@ One JSON file per errand in ~/.local/state/errands/ on the filing agent's machin
 its .log when it runs). Standard library; shares decide.py's machine list and prompt.
 """
 import contextlib, json, os, shlex, shutil, subprocess, sys, textwrap, time
-from decide import HOST, STATE_ROOT, from_time, later, when, machines, submit, git_repo, whoami, jump, key, prompt, curses
+from decide import remember, history, HOST, STATE_ROOT, from_time, later, when, machines, submit, git_repo, whoami, jump, key, prompt, curses
 
 DIR = os.path.join(STATE_ROOT, "errands")
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
@@ -86,8 +89,8 @@ def card(e, n, width):
     if e.get("tab"):
         t = e["tab"]
         out.append(pad + f"Tab: '{t.get('title') or t['url']}' in {t['browser']} (`tabs front {t['id'][:8]}`)")
-    if e.get("link"):
-        out.append(pad + f"Link: {e['link']['url']}" + (f" in {e['link']['browser']}" if e['link'].get('browser') else "")
+    for ln in links_of(e):
+        out.append(pad + f"Link: {ln['url']}" + (f" in {ln['browser']}" if ln.get('browser') else "")
                    + " (the errands screen opens it, marked)")
     out.append(pad + "For: " + who(e) + (f", filed {when(e.get('added'))}" if when(e.get("added")) else ""))
     return "\n".join(out)
@@ -139,9 +142,11 @@ UNCLEAR = ("[errands] Ben couldn't do your errand {id} at {at} from its instruct
            "`errands add` again.")
 
 
-def tui(scr, here=False):
+def tui(scr, here=False, back=0):
     """Every errand in turn, this machine's first (Ben 2026-12-05: "a tui that traverses a list of requests similar to
-    decide"). Done, skip, stale and unclear (each prompts the agent and moves on), drop, open the agent's chat."""
+    decide"). Done, skip, stale and unclear (each prompts the agent and moves on), drop, open the agent's chat.
+    p goes back one (Ben 2026-12-07: "no option to go back"), past this run's into the ones closed before (the history):
+    a closed one can be reopened. back: start that many back (errands again)."""
     import threading
     curses.curs_set(0)
     curses.use_default_colors()
@@ -149,6 +154,10 @@ def tui(scr, here=False):
     scr.timeout(1000)
     ms, items, off = gather()
     todo = order(now_and_later([e for e in items if e["at"] == HOST] if here else items)[0])
+    open_ids = {e["id"] for e in items}
+    closed = [dict(h["errand"], _closed=h["closed"], _closed_at=h.get("at")) for h in history("errands")
+              if h["errand"]["id"] not in open_ids and (not here or h["errand"]["at"] == HOST)]
+    seq, base = closed + todo, len(closed)
     log, busy = [], [0]
     lock = threading.Lock()
 
@@ -183,7 +192,8 @@ def tui(scr, here=False):
                 if y < h - 1:
                     scr.addstr(y, 0, (ind + ln)[:w - 1], attr)
                     y += 1
-        put(f"[{n} of {len(todo)}]  at {e['at']}" + ("  (you are here)" if e["at"] == HOST else "") + f"  ·  for {who(e)}"
+        put((f"[{e['_closed']} {when(e.get('_closed_at')) or 'earlier'}]" if e.get("_closed") else f"[{n} of {len(todo)}]")
+            + f"  at {e['at']}" + ("  (you are here)" if e["at"] == HOST else "") + f"  ·  for {who(e)}"
             + (f", filed {when(e.get('added'))}" if when(e.get("added")) else ""), curses.A_BOLD)
         put("")
         put(e["what"])
@@ -194,21 +204,29 @@ def tui(scr, here=False):
         for i, (k, label) in enumerate(items_):
             put(f"{'❯' if i == sel else ' '} {label}", curses.A_REVERSE if i == sel else 0)
         put("")
-        put("Enter choose · ↑/↓ move · " + ("f front · " if e.get("tab") and e["at"] == HOST else "") + ("l link · " if e.get("link") and e["at"] == HOST else "") + "d done · s skip · t stale · u unclear · b stage · m message · x drop · o open the chat · q quit", curses.A_DIM)
+        put("Enter choose · ↑/↓ move · " + ("r reopen · s skip · o open the chat · " if e.get("_closed") else ("f front · " if e.get("tab") and e["at"] == HOST else "") + ("l link" + ("s (all)" if len(links_of(e)) > 1 else "") + " · " if links_of(e) and e["at"] == HOST else "") + "d done · s skip · t stale · u unclear · b stage · m message · x drop · o open the chat · ") + "p back · q quit", curses.A_DIM)
         with lock:
             lines = ([f"telling {busy[0]} agent(s)…"] if busy[0] else []) + log[-max(0, h - y - 2):]
         for ln in lines:
             put(ln, curses.A_DIM)
         scr.refresh()
 
-    for n, e in enumerate(todo, 1):
-        if e["id"]:
+    i = max(0, base - back)
+    while i < len(seq):
+        e, n = seq[i], i - base + 1
+        if e.get("_closed"):
+            opts = [("r", "↺ Reopen: " + ("not done after all (files it again and tells the agent)" if e["_closed"] == "done"
+                                         else "still needed (files it again)")),
+                    ("s", "Skip"), ("o", "↗ Open the agent's chat")]
+        elif e["id"]:
             opts = [("d", "✔ Done (a note for the agent, optional)"), ("s", "Skip")]
             if e.get("tab") and e["at"] == HOST:
                 opts.append(("f", "⇱ Bring the tab to the front"))
-            if e.get("link") and e["at"] == HOST:
-                opts.insert(0, ("l", f"🌐 Open the page, marked: {e['link']['url']}" +
-                                (f" in {e['link']['browser']}" if e["link"].get("browser") else "")))
+            if links_of(e) and e["at"] == HOST:
+                ls = links_of(e)
+                opts[:0] = ([("l", f"🌐 Open all {len(ls)} pages, marked (l)")] if len(ls) > 1 else []) + [
+                    ("l" if len(ls) == 1 else f"l{j}", f"🌐 Open the page, marked: {ln['url']}" + (f" in {ln['browser']}" if ln.get("browser") else ""))
+                    for j, ln in enumerate(ls)]
             opts += [("t", "⌛ Stale: ask the agent whether it still matters"),
                      ("u", "✎ Instructions not enough: ask the agent to rewrite it"),
                      ("b", "▶ Stage it: ask the agent to set it up (or again) in the browser or app"),
@@ -228,6 +246,13 @@ def tui(scr, here=False):
                 continue
             if c in ("q", "esc"):
                 return log
+            if c == "p":
+                if i:
+                    i -= 1
+                    break
+                with lock:
+                    log.append("nothing earlier to go back to")
+                continue
             k = opts[sel][0] if c == "enter" else c
             if k not in {o[0] for o in opts}:
                 continue
@@ -235,6 +260,7 @@ def tui(scr, here=False):
             if k == "d":
                 note = prompt(scr, "A note for the agent (Enter for none): ")
                 bg(f"{e['id']} done", lambda e=e, note=note: close_one(e, ms, note, True, quiet=True))
+                e["_closed"], e["_closed_at"] = "done", time.strftime("%Y-%m-%dT%H:%M:%S%z")
             elif k == "t":
                 bg(f"{e['id']} stale", lambda e=e, f=fill: tell(e, STALE.format(**f, note="")))
             elif k == "u":
@@ -249,6 +275,15 @@ def tui(scr, here=False):
                 bg(f"{e['id']} stage", lambda e=e, f=fill: tell(e, STAGE.format(**f, note="")))
             elif k == "x":
                 bg(f"{e['id']} dropped", lambda e=e: close_one(e, ms, "", False, quiet=True))
+                e["_closed"], e["_closed_at"] = "dropped", time.strftime("%Y-%m-%dT%H:%M:%S%z")
+            elif k == "r":
+                try:
+                    said = reopen(e, ms)
+                except Exception as x:   # its machine is unreachable: say so, keep the screen
+                    said = f"not reopened ({x})"
+                with lock:
+                    log.append(f"{e['id']}: {said}")
+                break   # the same errand (i unchanged), open again: drawn with its usual choices
             elif k == "f":
                 import tabs
                 t = e["tab"]
@@ -259,10 +294,11 @@ def tui(scr, here=False):
                 with lock:
                     log.append(f"{e['id']}: {said}")
                 continue   # the same errand: now do it
-            elif k == "l":
+            elif k.startswith("l"):
                 import tabs
                 owner = {x: e["agent"].get(x) for x in ("via", "pane", "repo", "machine")}
-                bg(f"{e['id']} link", lambda e=e, owner=owner: tabs.open_link(e["link"], owner, task_of(e)))
+                for ln in links_of(e) if k == "l" else [links_of(e)[int(k[1:])]]:   # each page its own tab
+                    bg(f"{e['id']} link", lambda ln=ln, owner=owner, e=e: tabs.open_link(ln, owner, task_of(e)))
                 continue   # the same errand: the page opens (and its marks appear) while you read it
             elif k == "o":
                 a = e["agent"]
@@ -270,6 +306,7 @@ def tui(scr, here=False):
                 with lock:
                     log.append(f"{e['id']}: {said or 'opened its chat'}")
                 continue   # back from the chat, the same errand
+            i += 1
             break
     end = time.time() + 20
     while busy[0] and time.time() < end:   # a prompt on its way is finished, not cut off
@@ -277,10 +314,10 @@ def tui(scr, here=False):
     return log
 
 
-def go(here=False):
+def go(here=False, back=0):
     if not curses:
         sys.exit("errands needs curses for its screen (errands list prints the list)")
-    log = curses.wrapper(tui, here)
+    log = curses.wrapper(tui, here, back)
     print("\n".join(log) if log else "no changes")
 
 
@@ -300,34 +337,41 @@ def file_errand(at, what, why="", **extra):
     return e
 
 
+def links_of(e):
+    """An errand's pages: "links", or 0.10's single "link"."""
+    return e.get("links") or ([e["link"]] if e.get("link") else [])
+
+
 def add(args):
-    at, why, what, task, url, browser, points, frm = None, "", [], None, None, None, [], None
+    at, why, what, task, frm, ls = None, "", [], None, None, []   # ls: [url, browser, points] per --link
     while args:
         a = args.pop(0)
         if a == "--at" and args: at = args.pop(0)
         elif a == "--why" and args: why = args.pop(0)
         elif a == "--task" and args: task = args.pop(0)
         elif a == "--from" and args: frm = args.pop(0)
-        elif a == "--link" and args: url = args.pop(0)
-        elif a == "--browser" and args: browser = args.pop(0)
-        elif a == "--point" and args: points.append(args.pop(0))
+        elif a == "--link" and args: ls.append([args.pop(0), None, []])
+        elif a == "--browser" and args and ls: ls[-1][1] = args.pop(0)
+        elif a == "--point" and args and ls: ls[-1][2].append(args.pop(0))
+        elif a in ("--browser", "--point"): sys.exit(f"errands add: {a} belongs to a --link: put it after one")
         else: what.append(a)
-    if not at or not what or (browser or points) and not url:
+    if not at or not what:
         sys.exit(__doc__)
     extra = {"task": task} if task else {}
     if frm:
         extra["from"] = from_time(frm) or sys.exit(f'errands add: --from {frm}: an ISO date or date and time '
                                                     '("2026-12-09" or "2026-12-09 09:00")')
-    if url:
+    if ls:
         import tabs
-        link = tabs.link_from(url, browser, points)
-        if why_not := tabs.link_valid(link):
-            sys.exit("errands add: " + why_not)
-        extra["link"] = link
+        links = [tabs.link_from(*x) for x in ls]
+        for link in links:
+            if why_not := tabs.link_valid(link):
+                sys.exit("errands add: " + why_not)
+        extra.update({"link": links[0]} if len(links) == 1 else {"links": links})
     e = file_errand(at, " ".join(what), why, **extra)
-    print(f"errand {e['id']}: at {at}: {e['what']}" + (f"\nhidden until {e['from']}" if frm else "") + (f"\nlink: {url}, opened (and marked) when Ben chooses it; "
-          f"after, `tabs use --browser {browser or 'NAME'} --task \"{task_of(e)}\" --for link {url}` is that tab"
-          if url else ""))
+    print(f"errand {e['id']}: at {at}: {e['what']}" + (f"\nhidden until {e['from']}" if frm else "") + "".join(
+          f"\nlink: {u}, opened (and marked) when Ben chooses it; after, `tabs use --browser {b or 'NAME'} "
+          f"--task \"{task_of(e)}\" --for link {u}` is that tab" for u, b, _ in ls))
 
 
 def close(eid, note, tell):
@@ -352,6 +396,9 @@ def close_one(e, ms, note, tell, quiet=False):
         import tabs
         with contextlib.suppress(Exception, SystemExit):
             tabs.unflag(e["tab"]["browser"], e["tab"]["id"], e["tab"].get("url"))
+    with contextlib.suppress(OSError):
+        remember("errands", {"errand": {k: v for k, v in e.items() if k not in ("_closed", "_closed_at")},
+                             "closed": "done" if tell else "dropped"})
     pane = e["agent"].get("pane")
     if tell and pane:
         try:
@@ -364,6 +411,29 @@ def close_one(e, ms, note, tell, quiet=False):
     return "; ".join(out)
 
 
+def reopen(e, ms):
+    """File a closed errand again, as it was, on its machine; one marked done tells its agent. A message."""
+    m, was = e["_m"], e.pop("_closed")
+    e.pop("_closed_at", None)
+    body = json.dumps({k: v for k, v in e.items() if not k.startswith("_")}, ensure_ascii=False, indent=1)
+    if m:
+        r = subprocess.run(SSH + [ms[m][1], "mkdir -p .local/state/errands && cat > " + shlex.quote(f".local/state/errands/{e['id']}.json")],
+                           input=body, capture_output=True, text=True, timeout=15)
+        if r.returncode:
+            e["_closed"] = was
+            raise RuntimeError(r.stderr.strip() or f"ssh exit {r.returncode}")
+    else:
+        os.makedirs(DIR, exist_ok=True)
+        with open(os.path.join(DIR, e["id"] + ".json"), "w", encoding="utf-8") as fh:
+            fh.write(body)
+    pane = e["agent"].get("pane")
+    if was == "done" and pane:
+        submit(m, pane, via=e["agent"].get("via") or "herdr", ms=ms, text=f"[errands] Ben reopened errand {e['id']} at "
+               f"{e['at']}: not done after all, ignore the earlier \"Ben did\": {e['what']}")
+        return f"reopened; told {who(e)}"
+    return "reopened"
+
+
 def main(a):
     here = "--here" in a
     a = [x for x in a if x != "--here"]
@@ -373,6 +443,8 @@ def main(a):
         return show(here)
     if a == ["go"]:
         return go(here)
+    if a == ["again"]:
+        return go(here, back=1)
     if a[0] == "add":
         return add(a[1:])
     if a[0] in ("done", "drop") and len(a) >= 2:
