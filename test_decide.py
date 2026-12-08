@@ -412,8 +412,8 @@ else:
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     with socket.socket() as so:
         so.bind(("127.0.0.1", 0)); port = so.getsockname()[1]
-    prof = tempfile.mkdtemp()
-    ch = subprocess.Popen([CHROME, "--headless=new", "--no-sandbox", "--disable-gpu", f"--remote-debugging-port={port}",
+    prof = tempfile.mkdtemp()   # --no-proxy-server: under the bare XDG_CONFIG_HOME above, proxy detection drops loopback loads
+    ch = subprocess.Popen([CHROME, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-proxy-server", f"--remote-debugging-port={port}",
                            f"--user-data-dir={prof}", "data:text/html,<title>WORK BROWSER</title>"],
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
