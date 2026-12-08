@@ -148,6 +148,12 @@ try:
     assert open(os.path.join(SD, "c.log")).read().startswith("SKIPPED: Ben chose not to run") and "not tonight" in sent[-1][3], sent[-1]
     assert sent[-1][:2] == ("", "w2:pA") and not [x for x in e.gather()[1] if x.get("script", "").endswith("c.sh")]
     sent.pop()
+    # ran it (Ben 2026-12-08: "no option to mark a script as run"): same path, RAN in its log, the agent told he ran it
+    open(os.path.join(SD, "f.sh"), "w").write("#!/bin/sh\n# NEEDS-BEN: flash\nOPS_FROM=w2:pA ops_log f\n")
+    f = next(x for x in e.gather()[1] if x.get("script", "").endswith("f.sh"))
+    assert e.wont_run(f, {"": (d.HOST, None)}, "", ran=True) == "off the list; told the agent in w2:pA"
+    assert open(os.path.join(SD, "f.log")).read().startswith("RAN: Ben says he ran") and "Ben ran " in sent[-1][3], sent[-1]
+    sent.pop()
     with contextlib.redirect_stdout(io.StringIO()):
         e.close(eid, "done at 3pm", True)
     assert not os.path.exists(os.path.join(e.DIR, eid + ".json"))

@@ -208,7 +208,7 @@ def tui(scr, here=False, back=0):
         for i, (k, label) in enumerate(items_):
             put(f"{'❯' if i == sel else ' '} {label}", curses.A_REVERSE if i == sel else 0)
         put("")
-        put("Enter choose · ↑/↓ move · " + ("r reopen · s skip · o open the chat · " if e.get("_closed") else "s skip · w won't run · " if not e["id"] else ("f front · " if e.get("tab") and e["at"] == HOST else "") + ("l link" + ("s (all)" if len(links_of(e)) > 1 else "") + " · " if links_of(e) and e["at"] == HOST else "") + "d done · s skip · t stale · u unclear · b stage · m message · x drop · o open the chat · ") + "p back · q quit", curses.A_DIM)
+        put("Enter choose · ↑/↓ move · " + ("r reopen · s skip · o open the chat · " if e.get("_closed") else "d ran · s skip · w won't run · " if not e["id"] else ("f front · " if e.get("tab") and e["at"] == HOST else "") + ("l link" + ("s (all)" if len(links_of(e)) > 1 else "") + " · " if links_of(e) and e["at"] == HOST else "") + "d done · s skip · t stale · u unclear · b stage · m message · x drop · o open the chat · ") + "p back · q quit", curses.A_DIM)
         with lock:
             lines = ([f"telling {busy[0]} agent(s)…"] if busy[0] else []) + log[-max(0, h - y - 2):]
         for ln in lines:
@@ -237,7 +237,8 @@ def tui(scr, here=False, back=0):
                      ("m", "✉ Message the agent"),
                      ("x", "✖ Drop: no longer needed (nobody is told)"), ("o", "↗ Open the agent's chat")]
         else:
-            opts = [("s", "Skip for now (a script: run it; its .log takes it off the list)"),
+            opts = [("d", "✔ Ran it: off the list" + (", and its agent is told" if e.get("ops_from") else "")),
+                    ("s", "Skip for now (a script: run it; its .log takes it off the list)"),
                     ("w", "✖ Won't run it: off the list" + (", and its agent is told" if e.get("ops_from") else ""))]
         sel = 0
         while True:
@@ -262,7 +263,10 @@ def tui(scr, here=False, back=0):
             if k not in {o[0] for o in opts}:
                 continue
             fill = dict(id=e["id"], at=e["at"], what=e["what"])
-            if k == "d":
+            if k == "d" and not e["id"]:   # a script Ben ran where its log didn't land here
+                note = prompt(scr, "A note for the agent (Enter for none): ")
+                bg(f"{e['script']} ran", lambda e=e, note=note: wont_run(e, ms, note, ran=True))
+            elif k == "d":
                 note = prompt(scr, "A note for the agent (Enter for none): ")
                 bg(f"{e['id']} done", lambda e=e, note=note: close_one(e, ms, note, True, quiet=True))
                 e["_closed"], e["_closed_at"] = "done", time.strftime("%Y-%m-%dT%H:%M:%S%z")
@@ -422,20 +426,21 @@ def close_one(e, ms, note, tell, quiet=False):
     return "; ".join(out)
 
 
-def wont_run(e, ms, note=""):
-    """Ben won't run a waiting script: its .log says so (that takes it off the list, and the agent reading the log
+def wont_run(e, ms, note="", ran=False):
+    """Ben won't run a waiting script (ran: he ran it, but no log came of it): its .log says so (that takes it off the list, and the agent reading the log
     sees why), and the agent in its OPS_FROM line is prompted. A message."""
     m, s = e["_m"], e["script"]
-    text = (f"SKIPPED: Ben chose not to run this script (errands, {time.strftime('%Y-%m-%d %H:%M')})"
+    text = (("RAN: Ben says he ran this script; this log is not its output" if ran else
+             "SKIPPED: Ben chose not to run this script") + f" (errands, {time.strftime('%Y-%m-%d %H:%M')})"
             + (f": {note}" if note else "") + "\n")
     log = s[:-3] + ".log"
     if m:
         dest = '"$HOME"/' + shlex.quote(log[2:]) if log.startswith("~/") else shlex.quote(log)
-        r = subprocess.run(SSH + [ms[m][1], "cat > " + dest], input=text, capture_output=True, text=True, timeout=15)
+        r = subprocess.run(SSH + [ms[m][1], "cat >> " + dest], input=text, capture_output=True, text=True, timeout=15)
         if r.returncode:
             raise RuntimeError(r.stderr.strip() or f"ssh exit {r.returncode}")
     else:
-        with open(os.path.expanduser(log), "w", encoding="utf-8") as fh:
+        with open(os.path.expanduser(log), "a", encoding="utf-8") as fh:
             fh.write(text)
     if not e.get("ops_from"):
         return "off the list (no OPS_FROM: no agent to tell)"
@@ -445,7 +450,7 @@ def wont_run(e, ms, note=""):
         on = next((k for k, v in ms.items() if v[0] == name), None)
         if on is None:
             return f"off the list; its agent is on {name}, which isn't reachable from here"
-    submit(on, pane, via="herdr", ms=ms, text=f"[ops] Ben won't run {s}" + (f": {note}" if note else "")
+    submit(on, pane, via="herdr", ms=ms, text=f"[ops] Ben {'ran' if ran else "won't run"} {s}" + (f": {note}" if note else "")
            + f". Its log says so: {log}")
     return f"off the list; told the agent in {pane}"
 
