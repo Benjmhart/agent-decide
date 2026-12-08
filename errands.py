@@ -38,10 +38,12 @@ for f in glob.glob(os.path.join(st, "errands", "*.json")):
     except (OSError, ValueError): pass
 ops = os.environ.get("ERRANDS_SCRIPTS") or os.environ.get("OPS")
 for s in sorted(glob.glob(os.path.join(ops, "*.sh")) if ops else []):
-    try: m = re.search(r"^# NEEDS-BEN: *(.*)$", open(s, encoding="utf-8", errors="replace").read(), re.M)
+    try: body = open(s, encoding="utf-8", errors="replace").read()
     except OSError: continue
+    m, f = re.search(r"^# NEEDS-BEN: *(.*)$", body, re.M), re.search(r"^OPS_FROM=(\S+)", body, re.M)
     if m and not os.path.exists(s[:-3] + ".log"):
-        out["scripts"].append(["~" + s[len(os.path.expanduser("~")):] if s.startswith(os.path.expanduser("~") + "/") else s, m.group(1).strip()])
+        out["scripts"].append(["~" + s[len(os.path.expanduser("~")):] if s.startswith(os.path.expanduser("~") + "/") else s,
+                               m.group(1).strip(), f.group(1) if f else ""])
 print(json.dumps(out))
 '''
 
@@ -62,8 +64,8 @@ def gather():
         if got is None:
             off.append(ms[m][0]); continue
         items += [dict(e, _m=m) for e in got["errands"]]
-        items += [{"id": "", "at": ms[m][0], "what": f"run {s}", "why": w, "_m": m,
-                   "agent": {"repo": "script", "machine": ms[m][0]}} for s, w in got["scripts"]]
+        items += [{"id": "", "at": ms[m][0], "what": f"run {s}", "why": w, "_m": m, "script": s, "ops_from": f,
+                   "agent": {"repo": "script", "machine": ms[m][0]}} for s, w, f in got["scripts"]]
     return ms, items, off
 
 
@@ -206,7 +208,7 @@ def tui(scr, here=False, back=0):
         for i, (k, label) in enumerate(items_):
             put(f"{'❯' if i == sel else ' '} {label}", curses.A_REVERSE if i == sel else 0)
         put("")
-        put("Enter choose · ↑/↓ move · " + ("r reopen · s skip · o open the chat · " if e.get("_closed") else ("f front · " if e.get("tab") and e["at"] == HOST else "") + ("l link" + ("s (all)" if len(links_of(e)) > 1 else "") + " · " if links_of(e) and e["at"] == HOST else "") + "d done · s skip · t stale · u unclear · b stage · m message · x drop · o open the chat · ") + "p back · q quit", curses.A_DIM)
+        put("Enter choose · ↑/↓ move · " + ("r reopen · s skip · o open the chat · " if e.get("_closed") else "s skip · w won't run · " if not e["id"] else ("f front · " if e.get("tab") and e["at"] == HOST else "") + ("l link" + ("s (all)" if len(links_of(e)) > 1 else "") + " · " if links_of(e) and e["at"] == HOST else "") + "d done · s skip · t stale · u unclear · b stage · m message · x drop · o open the chat · ") + "p back · q quit", curses.A_DIM)
         with lock:
             lines = ([f"telling {busy[0]} agent(s)…"] if busy[0] else []) + log[-max(0, h - y - 2):]
         for ln in lines:
@@ -235,7 +237,8 @@ def tui(scr, here=False, back=0):
                      ("m", "✉ Message the agent"),
                      ("x", "✖ Drop: no longer needed (nobody is told)"), ("o", "↗ Open the agent's chat")]
         else:
-            opts = [("s", "Next (a script: run it; its .log takes it off the list)")]
+            opts = [("s", "Skip for now (a script: run it; its .log takes it off the list)"),
+                    ("w", "✖ Won't run it: off the list" + (", and its agent is told" if e.get("ops_from") else ""))]
         sel = 0
         while True:
             draw(e, n, opts, sel)
@@ -275,6 +278,9 @@ def tui(scr, here=False, back=0):
                 bg(f"{e['id']} message", lambda e=e, f=fill, note=note: tell(e, MESSAGE.format(**f, note=note)))
             elif k == "b":
                 bg(f"{e['id']} stage", lambda e=e, f=fill: tell(e, STAGE.format(**f, note="")))
+            elif k == "w":
+                note = prompt(scr, "Why not, for the agent (Enter for none): ")
+                bg(f"{e['script']} not run", lambda e=e, note=note: wont_run(e, ms, note))
             elif k == "x":
                 bg(f"{e['id']} dropped", lambda e=e: close_one(e, ms, "", False, quiet=True))
                 e["_closed"], e["_closed_at"] = "dropped", time.strftime("%Y-%m-%dT%H:%M:%S%z")
@@ -414,6 +420,34 @@ def close_one(e, ms, note, tell, quiet=False):
     else:
         print_(f"{'done' if tell else 'dropped'} {eid}")
     return "; ".join(out)
+
+
+def wont_run(e, ms, note=""):
+    """Ben won't run a waiting script: its .log says so (that takes it off the list, and the agent reading the log
+    sees why), and the agent in its OPS_FROM line is prompted. A message."""
+    m, s = e["_m"], e["script"]
+    text = (f"SKIPPED: Ben chose not to run this script (errands, {time.strftime('%Y-%m-%d %H:%M')})"
+            + (f": {note}" if note else "") + "\n")
+    log = s[:-3] + ".log"
+    if m:
+        dest = '"$HOME"/' + shlex.quote(log[2:]) if log.startswith("~/") else shlex.quote(log)
+        r = subprocess.run(SSH + [ms[m][1], "cat > " + dest], input=text, capture_output=True, text=True, timeout=15)
+        if r.returncode:
+            raise RuntimeError(r.stderr.strip() or f"ssh exit {r.returncode}")
+    else:
+        with open(os.path.expanduser(log), "w", encoding="utf-8") as fh:
+            fh.write(text)
+    if not e.get("ops_from"):
+        return "off the list (no OPS_FROM: no agent to tell)"
+    pane, on = e["ops_from"], m   # OPS_FROM is "PANE", or "MACHINE:PANE" for a script run on another machine
+    if pane.count(":") >= 2:
+        name, pane = pane.split(":", 1)
+        on = next((k for k, v in ms.items() if v[0] == name), None)
+        if on is None:
+            return f"off the list; its agent is on {name}, which isn't reachable from here"
+    submit(on, pane, via="herdr", ms=ms, text=f"[ops] Ben won't run {s}" + (f": {note}" if note else "")
+           + f". Its log says so: {log}")
+    return f"off the list; told the agent in {pane}"
 
 
 def reopen(e, ms):

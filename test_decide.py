@@ -139,6 +139,15 @@ try:
     out = o.getvalue()
     assert "== at micro" in out and f"{eid}  plug in the key" in out and "unblocks 0.3" in out, out
     assert "a.sh" in out and "sudo for the disk" in out and "b.sh" not in out, out
+    # won't run (Ben 2026-12-07: "errands doesn't let me skip running a script"): its .log says so, its OPS_FROM agent told
+    open(os.path.join(SD, "c.sh"), "w").write("#!/bin/sh\n# NEEDS-BEN: reboot\nOPS_FROM=w2:pA ops_log c\n")
+    sc = {os.path.basename(x["script"]): x for x in e.gather()[1] if not x["id"]}
+    c = sc["c.sh"]
+    assert c["ops_from"] == "w2:pA" and sc["a.sh"]["ops_from"] == "", sc
+    assert e.wont_run(c, {"": (d.HOST, None)}, "not tonight") == "off the list; told the agent in w2:pA"
+    assert open(os.path.join(SD, "c.log")).read().startswith("SKIPPED: Ben chose not to run") and "not tonight" in sent[-1][3], sent[-1]
+    assert sent[-1][:2] == ("", "w2:pA") and not [x for x in e.gather()[1] if x.get("script", "").endswith("c.sh")]
+    sent.pop()
     with contextlib.redirect_stdout(io.StringIO()):
         e.close(eid, "done at 3pm", True)
     assert not os.path.exists(os.path.join(e.DIR, eid + ".json"))

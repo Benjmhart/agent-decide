@@ -102,7 +102,8 @@ told when it had heard "done".
 
 One file per errand in `~/.local/state/errands/` on the filing agent's machine. It also lists scripts waiting for
 you to run: each `*.sh` in `$ERRANDS_SCRIPTS` (default `$OPS`) with a `# NEEDS-BEN: why` line and no `.log` beside
-it yet.
+it yet. A script you won't run: **won't run** (`w`) writes its `.log` as skipped (with your reason, if you give one),
+which takes it off the list, and tells the agent named in its `OPS_FROM=` line.
 
 ## tabs: which tab an agent needs you on
 
