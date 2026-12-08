@@ -130,7 +130,7 @@ e.machines, e.submit = (lambda: {"": (d.HOST, None)}), (lambda m, p, via=None, m
 os.environ["HERDR_PANE_ID"] = "w4:p1"
 try:
     with contextlib.redirect_stdout(io.StringIO()) as o:
-        e.add(["--at", "micro", "--why", "unblocks 0.3", "plug", "in", "the", "key"])
+        e.add(["--done-if", "ok", "--at", "micro", "--why", "unblocks 0.3", "plug", "in", "the", "key"])
     eid = o.getvalue().split()[1].rstrip(":")
     j = json.load(open(os.path.join(e.DIR, eid + ".json")))
     assert j["at"] == "micro" and j["what"] == "plug in the key" and j["agent"]["pane"] == "w4:p1", j
@@ -144,22 +144,61 @@ try:
     sc = {os.path.basename(x["script"]): x for x in e.gather()[1] if not x["id"]}
     c = sc["c.sh"]
     assert c["ops_from"] == "w2:pA" and sc["a.sh"]["ops_from"] == "", sc
-    assert e.wont_run(c, {"": (d.HOST, None)}, "not tonight") == "off the list; told the agent in w2:pA"
+    assert e.script_done(c, {"": (d.HOST, None)}, "not tonight") == "off the list; told the agent in w2:pA"
     assert open(os.path.join(SD, "c.log")).read().startswith("SKIPPED: Ben chose not to run") and "not tonight" in sent[-1][3], sent[-1]
     assert sent[-1][:2] == ("", "w2:pA") and not [x for x in e.gather()[1] if x.get("script", "").endswith("c.sh")]
     sent.pop()
     # ran it (Ben 2026-12-08: "no option to mark a script as run"): same path, RAN in its log, the agent told he ran it
     open(os.path.join(SD, "f.sh"), "w").write("#!/bin/sh\n# NEEDS-BEN: flash\nOPS_FROM=w2:pA ops_log f\n")
     f = next(x for x in e.gather()[1] if x.get("script", "").endswith("f.sh"))
-    assert e.wont_run(f, {"": (d.HOST, None)}, "", ran=True) == "off the list; told the agent in w2:pA"
+    assert e.script_done(f, {"": (d.HOST, None)}, "", "ran") == "off the list; told the agent in w2:pA"
     assert open(os.path.join(SD, "f.log")).read().startswith("RAN: Ben says he ran") and "Ben ran " in sent[-1][3], sent[-1]
     sent.pop()
+    # parity (Ben 2026-12-08: "no way to message an agent about the outcome of a script"): OPS_FROM is the filer
+    _M = {"": (d.HOST, None)}
+    g = e.script_item("", _M, "~/x.sh", "why", "w2:pA")
+    assert g["agent"]["pane"] == "w2:pA" and g["_am"] == "" and "w2:pA" in e.who(g), g
+    g = e.script_item("", _M, "~/x.sh", "why", "far:w2:pA")
+    assert g["agent"] == {"repo": "script", "machine": "far", "pane": "w2:pA", "via": "herdr"} and g["_am"] is None, g
+    g = e.script_item("", _M, "~/x.sh", "why", "")
+    assert "no OPS_FROM" in e.who(g) and not g["agent"].get("pane"), g
+    open(os.path.join(SD, "h.sh"), "w").write("#!/bin/sh\n# NEEDS-BEN: x\n")
+    h = next(x for x in e.gather()[1] if x.get("script", "").endswith("h.sh"))
+    assert e.script_done(h, _M, "asked for a password I don't have", "skipped").endswith("the note is in its log")
+    assert "password I don't have" in open(os.path.join(SD, "h.log")).read() and not sent
+    os.remove(os.path.join(SD, "h.log"))
+    assert e.script_done(h, _M, "", "dropped") == "off the list" and open(os.path.join(SD, "h.log")).read().startswith("DROPPED")
+    sf = dict(script="~/x.sh", at="micro")
+    assert e.MESSAGE_S.format(**sf, note="it asked for a password") == "[ops] Ben, on your script ~/x.sh at micro: it asked for a password"
+    assert "delete it" in e.STALE_S.format(**sf, note="") and "NEEDS-BEN" in e.UNCLEAR_S.format(**sf, note="")
+    # add's checks (station-maintenance 2026-12-08): a done-if, no deleted script, no near-copy of your open errand
+    def _refused(args):
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                e.add(args)
+        except SystemExit as x:
+            return str(x.code)
+        return ""
+    assert "--done-if" in _refused(["--at", "micro", "plug", "it"])
+    assert "doesn't exist" in _refused(["--done-if", "ok", "--at", "micro", "run", os.path.join(SD, "gone.sh")])
+    assert _refused(["--done-if", "ok", "--at", "micro", "run", os.path.join(SD, "a.sh")]) == ""
+    assert "nearly the same" in _refused(["--done-if", "ok", "--at", "micro", "run", os.path.join(SD, "a.sh") + "!"])
+    assert _refused(["--again", "--done-if", "ok", "--at", "micro", "run", os.path.join(SD, "a.sh") + "!"]) == ""
+    for x in [x for x in e.gather()[1] if x["id"] and "a.sh" in x["what"]]:
+        assert x["done_if"] == "ok" and "Done if: ok" in e.card(x, 1, 100) and not x["_gone"], x
+        os.remove(os.path.join(e.DIR, x["id"] + ".json"))   # not e.close: the history test below counts closes
+    _g = os.path.join(SD, "soon-gone.sh"); open(_g, "w").write("")
+    assert _refused(["--done-if", "ok", "--at", "micro", "run", _g]) == ""
+    os.remove(_g)
+    x = next(x for x in e.gather()[1] if x["id"] and "soon-gone" in x["what"])
+    assert x["_gone"] == [_g] and "no longer exists" in e.card(x, 1, 200), x
+    os.remove(os.path.join(e.DIR, x["id"] + ".json"))
     with contextlib.redirect_stdout(io.StringIO()):
         e.close(eid, "done at 3pm", True)
     assert not os.path.exists(os.path.join(e.DIR, eid + ".json"))
     assert sent == [("", "w4:p1", "herdr", f"[errands] Ben did errand {eid} at micro: plug in the key -- done at 3pm")], sent
     with contextlib.redirect_stdout(io.StringIO()):
-        e.add(["--at", "micro", "x"])
+        e.add(["--done-if", "ok", "--at", "micro", "x"])
     eid = [f for f in os.listdir(e.DIR)][0][:-5]
     with contextlib.redirect_stdout(io.StringIO()):
         e.close(eid, "", False)
@@ -167,7 +206,7 @@ try:
     # the list explains itself: numbered, what it unblocks, who asked, and how to close one (Ben 2026-12-05: "a blob
     # of tasks without instructions"); errands go walks this machine's: d done (with a note), x drop, s skip
     with contextlib.redirect_stdout(io.StringIO()):
-        e.add(["--at", d.HOST, "--why", "unblocks 0.4", "touch", "the", "key"]); e.add(["--at", d.HOST, "unplug", "it"])
+        e.add(["--done-if", "ok", "--at", d.HOST, "--why", "unblocks 0.4", "touch", "the", "key"]); e.add(["--done-if", "ok", "--at", d.HOST, "unplug", "it"])
     with contextlib.redirect_stdout(io.StringIO()) as o:
         e.show()
     out = o.getvalue()
@@ -187,7 +226,7 @@ try:
     # --from (Ben 2026-12-06: "active at some date in the future, so they don't appear before they are relevant"):
     # hidden from the list and the screen until then, named on a "later" line; done/drop still find it
     with contextlib.redirect_stdout(io.StringIO()):
-        e.add(["--at", d.HOST, "--from", "2999-01-02", "renew", "the", "cert"]); e.add(["--at", d.HOST, "--from", "2000-01-01", "past", "one"])
+        e.add(["--done-if", "ok", "--at", d.HOST, "--from", "2999-01-02", "renew", "the", "cert"]); e.add(["--done-if", "ok", "--at", d.HOST, "--from", "2000-01-01", "past", "one"])
     with contextlib.redirect_stdout(io.StringIO()) as o:
         e.show()
     out = o.getvalue()
@@ -197,7 +236,7 @@ try:
             e.close(x["id"], "", False)
     assert not os.listdir(e.DIR)
     with contextlib.redirect_stdout(io.StringIO()), contextlib.suppress(SystemExit):
-        e.add(["--at", d.HOST, "--from", "next tuesday", "x"])
+        e.add(["--done-if", "ok", "--at", d.HOST, "--from", "next tuesday", "x"])
     assert not os.listdir(e.DIR), "an unreadable --from files nothing"
     # p goes back (Ben 2026-12-07: "no option to go back and re-answer a previous question"): closed errands are
     # kept in a history; reopen files one again as it was, and one marked done tells its agent
@@ -390,7 +429,7 @@ assert d.decide_valid(dict(good, link={"url": "ftp://a"})) and d.decide_valid(di
 JSF = os.path.join(tempfile.mkdtemp(), "fill.js"); open(JSF, "w").write('await fill("Name", "Ben")')
 os.environ["HERDR_PANE_ID"] = "w4:p1"
 with contextlib.redirect_stdout(io.StringIO()) as o:
-    e.add(["--at", d.HOST, "--link", "https://a.test/", "--browser", "work", "--point", "Go", "--link", "https://b.test/", "--js", "@" + JSF, "do", "both"])
+    e.add(["--done-if", "ok", "--at", d.HOST, "--link", "https://a.test/", "--browser", "work", "--point", "Go", "--link", "https://b.test/", "--js", "@" + JSF, "do", "both"])
 j = json.load(open(os.path.join(e.DIR, o.getvalue().split()[1].rstrip(":") + ".json")))
 assert e.links_of(j) == [{"url": "https://a.test/", "browser": "work", "point": [{"text": "Go"}]}, {"url": "https://b.test/", "js": 'await fill("Name", "Ben")'}], j
 assert e.links_of({"link": L}) == [L] and e.links_of({}) == []
@@ -400,7 +439,7 @@ with contextlib.redirect_stdout(io.StringIO()) as o:
 e.machines = _ms
 assert "Link: https://a.test/ in work" in o.getvalue() and "Link: https://b.test/" in o.getvalue(), o.getvalue()
 with contextlib.suppress(SystemExit), contextlib.redirect_stdout(io.StringIO()):
-    e.add(["--at", d.HOST, "--browser", "work", "x"])
+    e.add(["--done-if", "ok", "--at", d.HOST, "--browser", "work", "x"])
 assert len(os.listdir(e.DIR)) == 1, "a --browser before any --link files nothing"
 os.remove(os.path.join(e.DIR, j["id"] + ".json")); os.environ.pop("HERDR_PANE_ID")
 import shutil, socket, threading, time, http.server

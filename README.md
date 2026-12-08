@@ -61,12 +61,13 @@ decide is for your decisions; `errands` is for your hands: a token to make in yo
 plug in, a YubiKey to touch, something you said you would do "when I'm at the desktop".
 
 ```
-errands add --at micro --why "unblocks the deploy (story 4.2)" "plug in the YubiKey and run ops/enroll.sh"   # an agent
+errands add --at micro --why "unblocks the deploy (story 4.2)" --done-if "enroll.sh ends with ok" \
+  "plug in the YubiKey and run ops/enroll.sh"   # an agent
 errands               # you, at a terminal: each errand in turn, this machine's first (--here: only those)
 errands list          # the same as text (what an agent or a pipe gets from `errands`)
 errands done 67fb [NOTE]   # from the command line too: removes it and tells the agent
 errands drop 67fb     # no longer needed; nobody is told
-errands add --at beast --why "story 4.2: the deploy token" --task "story 4.2" \
+errands add --at beast --why "story 4.2: the deploy token" --task "story 4.2" --done-if "the token is in your chat" \
   --link https://github.com/settings/tokens/new --browser personal \
   --point "Generate token|click when the scopes are ticked" --point "css:#token_scopes|tick repo and workflow" \
   "make a token with repo + workflow scopes and paste it to me"   # the page waits for you, not in a tab
@@ -104,7 +105,14 @@ One file per errand in `~/.local/state/errands/` on the filing agent's machine. 
 you to run: each `*.sh` in `$ERRANDS_SCRIPTS` (default `$OPS`) with a `# NEEDS-BEN: why` line and no `.log` beside
 it yet. A script you won't run: **won't run** (`w`) writes its `.log` as skipped (with your reason, if you give one),
 which takes it off the list, and tells the agent named in its `OPS_FROM=` line. One you ran where its log didn't
-land (another shell, another machine): **ran it** (`d`) does the same with a log that says you ran it.
+land (another shell, another machine): **ran it** (`d`) does the same with a log that says you ran it, and how it
+went. A script card has an errand's other choices too, sent to its `OPS_FROM` agent: stale, unclear, a message ("it
+asked for a password I don't have"), drop, open its chat. A script with no `OPS_FROM` line says so on its card: your
+note goes into its `.log`.
+
+**Checks on `errands add`.** `--done-if` is required: what you see when it worked, so a side remark is never read as
+the task. An errand naming an `$OPS/*.sh` that doesn't exist is refused (and one whose script is deleted later shows
+⚠ with stale first). A near-copy of the same agent's open errand at the same machine is refused unless `--again`.
 
 ## tabs: which tab an agent needs you on
 

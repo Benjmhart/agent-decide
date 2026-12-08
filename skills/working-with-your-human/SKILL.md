@@ -33,14 +33,19 @@ if they answer in your chat, run `decide done` to withdraw the card.
 ## Something only they can do at a machine: `errands add`
 
 ```
-errands add --at <machine> --why "<your task>: what it unblocks" "<exactly what to do, with paths>"
+errands add --at <machine> --why "<your task>: what it unblocks" --done-if "<what they see when it worked>" \
+  "<exactly what to do, with paths>"
 ```
+
+Check the machine's logs and state yourself first: file only what a person must do or judge. `--done-if` is
+required. `errands add` refuses an errand naming an `$OPS` script that doesn't exist, and a near-copy of your own
+open errand (`--again` if it really is a second one).
 
 When it happens on a web page (a sign-in, a token to make, a setting to change), don't open the tab now and leave it
 waiting: give the page as a link, and they open it, marked, when they get to it:
 
 ```
-errands add --at <machine> --why "story 3.2: the deploy token" --task "story 3.2" \
+errands add --at <machine> --why "story 3.2: the deploy token" --task "story 3.2" --done-if "the token is in my chat" \
   --link https://example.com/settings/tokens --browser <name> \
   --point "Generate token|click this last" --point "css:#scopes|tick repo and workflow" "make a token, paste it to me"
 ```
