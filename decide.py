@@ -185,10 +185,13 @@ def browse(scr, title, lines, sel=0):
 # to restate it that way. Answers go back by the agent's own selector (keys, while its AskUserQuestion is open) or as
 # a prompt, and the file is removed.
 DECIDE_DIR = os.path.join(STATE_ROOT, "decide")
-DECIDE_ASK = ("[decide] Ben answers questions from one screen now. Restate what you need from him as a decide question: "
-              "pipe JSON into `decide ask` (run `decide schema` for the format: the task's "
-              "number and name, 2-4 sentences of context, each question with its options and your recommendation). "
-              "In your reply, write the same question out in full too (what happened, the options and their tradeoffs, your "
+DECIDE_ASK = ("[decide] Ben answers questions from one screen now. Your last reply looked like a question to him. If it "
+              "isn't a decision he must make now (a list of what still waits on him, something only he can do: file that "
+              "with `errands add`, an offer for later such as \"if X, tell me\", or a question he has already answered), "
+              "file nothing: say in one line that you have no question for him, and end your turn. Otherwise restate it as "
+              "a decide question: pipe JSON into `decide ask` (run `decide schema` for the format: the task's number and "
+              "name, 2-4 sentences of context, each question with its options and your recommendation). In your reply, "
+              "write the same question out in full too (what happened, the options and their tradeoffs, your "
               "recommendation), so he can answer in your chat; don't just point him to decide. Then end your turn.")
 DECIDE_SCHEMA = """{"task": {"id": "story 0.15", "title": "macOS support"},
  "context": "2-4 sentences: what happened, why it needs Ben, what each choice costs.",
