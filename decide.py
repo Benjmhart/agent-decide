@@ -150,6 +150,34 @@ def prompt(scr, label):
     return s.strip()
 
 
+def browse(scr, title, lines, sel=0):
+    """Every open ask on one screen, one line each (Ben 2026-12-09: "browse the different asks rather than just run
+    through them linearly"): ↑/↓ move, Enter opens the chosen one, Tab/Esc/q goes back. Its index, or None."""
+    if not lines:
+        return None
+    sel = max(0, min(sel, len(lines) - 1))
+    while True:
+        h, w = scr.getmaxyx()
+        scr.erase()
+        body = max(1, h - 3)
+        top = max(0, min(sel - body // 2, len(lines) - body))
+        scr.addstr(0, 0, f"{title}  ({len(lines)})"[:w - 1], curses.A_BOLD)
+        for y, ln in enumerate(lines[top:top + body], 1):
+            on = top + y - 1 == sel
+            scr.addstr(y, 0, (("❯ " if on else "  ") + ln)[:w - 1], curses.A_REVERSE if on else 0)
+        scr.addstr(h - 1, 0, "Enter open · ↑/↓ move · Tab/q back"[:w - 1], curses.A_DIM)
+        scr.refresh()
+        c = key(scr)
+        if c in ("up", "k"):
+            sel = (sel - 1) % len(lines)
+        elif c in ("down", "j"):
+            sel = (sel + 1) % len(lines)
+        elif c == "enter":
+            return sel
+        elif c in ("\t", "esc", "q"):
+            return None
+
+
 # --- decide (Ben 2026-11-30): every agent's pending decision, on every machine, answered from one screen ------------
 # decide reads no screen and runs no model: it shows only question files the agents wrote, one per pane, in
 # ~/.local/state/decide/. An agent writes one with `decide ask` (JSON on stdin: task, context, questions);
@@ -613,7 +641,7 @@ def decide_ui(scr, ms, back=0):
                 put(f"{'❯' if i == sel else ' '}   {v}", on)
         put("")
         put(("Enter choose · ↑/↓ move" + (" · space tick" if multi else "") + " · o open the agent's chat · s skip · "
-             if items else "") + "p back · q quit", curses.A_DIM)
+             if items else "") + "Tab list all · p back · q quit", curses.A_DIM)
         st, lg = status()
         for ln in st + lg[-max(0, h - y - 1 - len(st)):]:
             put(ln, curses.A_DIM)
@@ -647,6 +675,8 @@ def decide_ui(scr, ms, back=0):
                 return ("skip", None)
             elif c == "p":
                 return ("back", None)
+            elif c == "\t":
+                return ("browse", None)
             elif c == "l" and any(k == "link" for k, _ in items):
                 return ("link", None)
             elif kind == "opt" and multi and c in (" ", "enter"):
@@ -665,6 +695,20 @@ def decide_ui(scr, ms, back=0):
 
     threading.Thread(target=poll, daemon=True).start()
     runs, pos, front = [], back, None   # runs: cards skipped this run; pos 0 is the live queue, n the n-th card back
+
+    def pick_card(cur):
+        """Tab: every open question, one line each; the chosen one comes next (cur, unchanged, on Tab/q)."""
+        with lock:
+            cards = list(S["cards"])
+
+        def line(a, d, note):
+            t = (d or {}).get("task") or {}
+            return ((f"[{t['id']}] " if t.get("id") else "") + who_of(a) + ": "
+                    + (d["questions"][0]["question"] + (f"  (+{len(d['questions']) - 1})" if len(d["questions"]) > 1 else "")
+                       if d else note))
+        n = browse(scr, "decide: every open question", [line(*c) for c in cards],
+                   next((j for j, c in enumerate(cards) if ident(*c) == cur), 0))
+        return cur if n is None else ident(*cards[n])
 
     def earlier():
         return sorted(runs + history("decide"), key=lambda h: h.get("at_time", 0), reverse=True)
@@ -721,6 +765,11 @@ def decide_ui(scr, ms, back=0):
                     seen.discard(ident(a, d, note))
                     pos = 1
                     continue
+                if r[0] == "browse":
+                    seen.discard(ident(a, d, note))
+                    front = pick_card(ident(a, d, note))
+                    seen.discard(front)
+                    continue
                 said = jump(a["machine"], a["pane_id"], a["via"]) if r[0] == "open" else ""
                 log.append(f"{who}: " + {"open": "opened", "skip": "skipped", "gone": "no longer waiting"}[r[0]]
                            + (f" ({said})" if said else ""))
@@ -757,6 +806,12 @@ def decide_ui(scr, ms, back=0):
                 if r[0] == "type":
                     text = prompt(scr, "Your answer: ")
                     r = ("typed", text) if text else ("skip", None)
+                if r[0] == "browse":   # this card stays in the queue, unanswered; the chosen one comes next
+                    cur = None if prev else ident(a, d, note)
+                    seen.discard(cur)
+                    front, pos, answers = pick_card(cur), 0, None
+                    seen.discard(front)
+                    break
                 if r[0] == "back" and i:   # the card's previous question
                     answers.pop()
                     i -= 1

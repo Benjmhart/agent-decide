@@ -502,4 +502,16 @@ else:
         assert t.link_valid({"url": "https://a", "js": ""}) and t.link_valid({"url": "https://a", "js": "1"}) is None
     finally:
         ch.kill(); srv.shutdown()
+# Tab's list (Ben 2026-12-09): ↓↓ wraps past the end, Enter returns that index, Tab/q returns None and opens nothing
+if d.curses:
+    class Scr:
+        def __init__(s, keys): s.keys = list(keys)
+        def getmaxyx(s): return (8, 40)
+        def erase(s): pass
+        def refresh(s): pass
+        def addstr(s, *a): pass
+        def get_wch(s): return s.keys.pop(0)
+    assert d.browse(Scr([d.curses.KEY_DOWN, d.curses.KEY_DOWN, "\n"]), "t", ["a", "b"], 1) == 1
+    assert d.browse(Scr(["j", "\n"]), "t", ["a", "b", "c"], 0) == 1
+    assert d.browse(Scr(["\t"]), "t", ["a"]) is None and d.browse(Scr([]), "t", []) is None
 print("ok")

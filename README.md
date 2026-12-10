@@ -20,11 +20,11 @@ Ship the boss fight at 60 fps with simpler particles, or hold for the full parti
     ✎ Type an answer
     ↗ Open the agent's chat (o)
     Skip
-Enter choose · ↑/↓ move · o open the agent's chat · s skip · p back · q quit
+Enter choose · ↑/↓ move · o open the agent's chat · s skip · Tab list all · p back · q quit
 ```
 
 The agent's recommendation comes first (★), so Enter takes it. Type your own answer, or press `o` to jump to the
-agent's chat when you need more context. Changed your mind? `p` goes back a question, then a card: one you
+agent's chat when you need more context. `Tab` lists every open question, one line each: pick any to answer it next (the one you left stays in the queue). Changed your mind? `p` goes back a question, then a card: one you
 skipped comes back as it was, and one you answered (this time or before: `decide again` starts there) takes a new
 answer, which reaches the agent as a change, naming what you said before so it can undo what it did on it. Agents are reached through connectors: [herdr](https://herdr.dev) and tmux
 ship here, and anything else can have one.
@@ -97,7 +97,7 @@ before. `errands list` names the hidden ones on a last "later" line; `errands do
 On the screen, each errand offers: **done** (with a note for the agent), **skip**, **stale** (ask the agent whether it
 still matters), **unclear** (ask the agent to rewrite it, with what is missing), **open the page** (`l`, when it has a link), **stage it** (ask the agent to set it
 up in the browser or app, or again), **message** (one line to the agent; the errand stays), **drop**, and **open the agent's chat**. The ones that prompt the agent do it in the
-background and move on to the next errand. `p` goes back one, past this run's into the ones you closed before
+background and move on to the next errand. `Tab` lists every open errand, one line each: go straight to any of them. `p` goes back one, past this run's into the ones you closed before
 (`errands again` starts there): one done or dropped by mistake can be **reopened**, filed again as it was, its agent
 told when it had heard "done".
 

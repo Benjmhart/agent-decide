@@ -29,7 +29,7 @@ its .log when it runs); its OPS_FROM= line names the agent its outcome goes to, 
 library; shares decide.py's machine list and prompt.
 """
 import contextlib, json, os, shlex, shutil, subprocess, sys, textwrap, time
-from decide import remember, history, HOST, STATE_ROOT, from_time, later, when, machines, submit, git_repo, whoami, jump, key, prompt, curses
+from decide import browse, remember, history, HOST, STATE_ROOT, from_time, later, when, machines, submit, git_repo, whoami, jump, key, prompt, curses
 
 DIR = os.path.join(STATE_ROOT, "errands")
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
@@ -250,7 +250,7 @@ def tui(scr, here=False, back=0):
         for i, (k, label) in enumerate(items_):
             put(f"{'❯' if i == sel else ' '} {label}", curses.A_REVERSE if i == sel else 0)
         put("")
-        put("Enter choose · ↑/↓ move · " + ("r reopen · s skip · o open the chat · " if e.get("_closed") else "d ran · s skip · w won't run · " + ("t stale · u unclear · m message · " if e["agent"].get("pane") else "") + "x drop · " + ("o open the chat · " if e["agent"].get("pane") else "") if not e["id"] else ("f front · " if e.get("tab") and e["at"] == HOST else "") + ("l link" + ("s (all)" if len(links_of(e)) > 1 else "") + " · " if links_of(e) and e["at"] == HOST else "") + "d done · s skip · t stale · u unclear · b stage · m message · x drop · o open the chat · ") + "p back · q quit", curses.A_DIM)
+        put("Enter choose · ↑/↓ move · " + ("r reopen · s skip · o open the chat · " if e.get("_closed") else "d ran · s skip · w won't run · " + ("t stale · u unclear · m message · " if e["agent"].get("pane") else "") + "x drop · " + ("o open the chat · " if e["agent"].get("pane") else "") if not e["id"] else ("f front · " if e.get("tab") and e["at"] == HOST else "") + ("l link" + ("s (all)" if len(links_of(e)) > 1 else "") + " · " if links_of(e) and e["at"] == HOST else "") + "d done · s skip · t stale · u unclear · b stage · m message · x drop · o open the chat · ") + "Tab list all · p back · q quit", curses.A_DIM)
         with lock:
             lines = ([f"telling {busy[0]} agent(s)…"] if busy[0] else []) + log[-max(0, h - y - 2):]
         for ln in lines:
@@ -311,6 +311,14 @@ def tui(scr, here=False, back=0):
                     break
                 with lock:
                     log.append("nothing earlier to go back to")
+                continue
+            if c == "\t":   # every errand, one line each: Enter goes to it
+                n_ = browse(scr, "errands: every open one" + (" here" if here else ""),
+                            [(f"[{x['_closed']}] " if x.get("_closed") else "") + f"{x['at']} · {x['agent'].get('repo') or '?'} · {x['what']}"
+                             for x in seq[base:]], i - base)
+                if n_ is not None:
+                    i = base + n_
+                    break
                 continue
             k = opts[sel][0] if c == "enter" else c
             if k not in {o[0] for o in opts}:
