@@ -8,12 +8,15 @@ decide is for your decisions, errands for your hands).
   errands again [--here]      the screen from the errand you closed last (p in the screen goes back too): reopen one
                               done or dropped by mistake
   errands list [--here]       the list as text, grouped by machine (what `errands` prints to a pipe or an agent)
-  errands add --at HOST --done-if TEXT [--why TEXT] [--task ID] [--from WHEN] [--again] [--link URL [--browser NAME] [--point "TEXT|LABEL"]... [--js CODE|@FILE]]... WHAT
+  errands add --at HOST --done-if TEXT [--why TEXT] [--task ID] [--from WHEN] [--again] [--no-page] [--link URL [--browser NAME] [--point "TEXT|LABEL"]... [--js CODE|@FILE]]... WHAT
                               an agent: you must do WHAT at HOST (or said you will when you are there). First check
                               the machine's logs and state yourself: file only what a person must do or judge.
                               --done-if: what he sees when it worked ("the dock's lights go green"), so he can't
-                              read a side remark as the task. Refused: an $OPS/*.sh it names that doesn't exist, and
-                              a near-copy of an open errand of yours (--again files it anyway). --link: the
+                              read a side remark as the task. Refused: an $OPS/*.sh it names that doesn't exist, a
+                              near-copy of an open errand of yours (--again files it anyway), steps left out ("> ... >"),
+                              and a web page (an admin, console, dashboard, web app, sheet) with no address: --link it
+                              (--no-page: none is involved). WHAT stands alone at that machine: which device or page,
+                              every step, what to tell you after. --link: the
                               page it happens on; the screen opens it in that browser when you choose it, the --point
                               targets marked by point-here ("css:SELECTOR|LABEL" for a selector), so no tab waits open.
                               --js: JavaScript run in the page as it opens, fill(FIELD, VALUE) in scope (FIELD a label,
@@ -28,10 +31,13 @@ One JSON file per errand in ~/.local/state/errands/ on the filing agent's machin
 its .log when it runs); its OPS_FROM= line names the agent its outcome goes to, as an errand's filer. Standard
 library; shares decide.py's machine list and prompt.
 """
-import contextlib, json, os, shlex, shutil, subprocess, sys, textwrap, time
+import contextlib, json, os, re, shlex, shutil, subprocess, sys, textwrap, time
 from decide import relayed, relay_bundle, relay_op, browse, remember, history, HOST, STATE_ROOT, from_time, later, when, machines, submit, git_repo, whoami, jump, key, prompt, curses
 
 DIR = os.path.join(STATE_ROOT, "errands")
+WEB = re.compile(r"\b(admin|console|dashboard|web ?app|website|portal|spreadsheet|(?<!-)sheet|settings page|account page|web page)\b", re.I)
+URL = re.compile(r"https?://|\b\d+\.\d+\.\d+\.\d+\b|\b[\w-]+\.(com|org|net|io|dev|app|city|ai|co)\b")
+ELIDED = re.compile(r"(>|->)\s*(\.\.\.|…)\s*(>|->)")
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
 # Runs here or over ssh: this machine's errands and waiting scripts, as JSON.
 PROBE = r'''
@@ -448,12 +454,13 @@ def links_of(e):
 
 def add(args):
     at, why, what, task, frm, ls = None, "", [], None, None, []   # ls: [url, browser, points] per --link
-    done_if, again = None, False
+    done_if, again, no_page = None, False, False
     while args:
         a = args.pop(0)
         if a == "--at" and args: at = args.pop(0)
         elif a == "--done-if" and args: done_if = args.pop(0)
         elif a == "--again": again = True
+        elif a == "--no-page": no_page = True
         elif a == "--why" and args: why = args.pop(0)
         elif a == "--task" and args: task = args.pop(0)
         elif a == "--from" and args: frm = args.pop(0)
@@ -471,6 +478,12 @@ def add(args):
     if not (done_if or "").strip():   # 2026-12-08: "(a new terminal opens there)" was read as the task itself
         sys.exit('errands add: --done-if TEXT is required: what Ben sees when it worked ("the dock\'s lights go green", '
                  '"the script\'s log ends with ok"), so a side remark is never read as the task')
+    if ELIDED.search(what):   # Ben 2026-12-10: "Tailscale admin -> Machines -> ... -> Remove" sent back as unclear
+        sys.exit('errands add: "> ... >" leaves out steps: write every click, as he will see it')
+    if not (ls or no_page or what.startswith("Look at the tab") or URL.search(what)) and WEB.search(what + " " + why):
+        # Ben 2026-12-10: "Web app review" with no address, "Tailscale admin", "TMDB API application": he had to ask where
+        sys.exit("errands add: it happens on a web page but gives no address: --link URL (or the URL in the text). "
+                 "--no-page if no page is involved after all")
     ns = {}
     exec(PROBE.split("ops = os.environ")[0], ns)
     if gone := ns["GONE"](what):   # 2026-12-08: an errand pointed at a script deleted 10 minutes before

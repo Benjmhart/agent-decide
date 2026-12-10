@@ -113,7 +113,7 @@ note goes into its `.log`.
 
 **Checks on `errands add`.** `--done-if` is required: what you see when it worked, so a side remark is never read as
 the task. An errand naming an `$OPS/*.sh` that doesn't exist is refused (and one whose script is deleted later shows
-⚠ with stale first). A near-copy of the same agent's open errand at the same machine is refused unless `--again`.
+⚠ with stale first). A near-copy of the same agent's open errand at the same machine is refused unless `--again`, and so are steps left out (`> ... >`) and a web page (an admin, console, dashboard, web app, sheet) with no address: `--link` it, or `--no-page` when none is involved.
 
 ## tabs: which tab an agent needs you on
 

@@ -246,7 +246,8 @@ DECIDE_SCHEMA = """{"task": {"id": "story 0.15", "title": "macOS support"},
           "js": "optional: run in the page as it opens, e.g. await fill('Title', 'Fix the flaky test')"},
  "from": "optional: 2026-12-09 or 2026-12-09 09:00: hidden from Ben until then (when it becomes relevant)",
  "repo": "optional: defaults to this folder's git repo"}
-Required: task.id and task.title; context of 2-4 full sentences (Ben answers from the card alone, without your chat);
+Required: task.id and task.title; context of 2-4 full sentences (Ben answers from the card alone, without your chat;
+with several questions, it covers each one: no row, ticket or term he must already know);
 each question with 2+ options, each option a description of its tradeoff; exactly one option recommended, or
 "no_recommendation": "why" on the question. Ben can always type his own answer or open your pane: don't add those
 as options. "link" (optional): Ben opens that page from the card, in that browser (a name from tabs' browsers
@@ -289,6 +290,11 @@ def decide_valid(d):
         if n == 0 and not str(q.get("no_recommendation") or "").strip():
             return (f'question {i}: mark the option you recommend ("recommended": true), or say in "no_recommendation" '
                     'why you cannot')
+        words = re.findall(r"[a-z0-9][\w.\-]{4,}", q["question"].lower()) + re.findall(r"[\w.\-]{3,}", str(q.get("header") or "").lower())
+        if len(qs) > 1 and len(q["question"]) < 80 and not any(w in (ctx + " " + str(t["id"]) + " " + str(t["title"])).lower() for w in words):
+            # Ben 2026-12-10: "Row 33 Markertek: move it from Strength B to A?" on a card whose context never named it
+            return (f'question {i} ({q.get("header") or q["question"][:30]}) is about something "context" never '
+                    'mentions: say there what it is and why it needs Ben, or write the question as full sentences')
         if not isinstance(q.get("multiSelect", False), bool):
             return f'question {i}: "multiSelect" is true or false'
     if "from" in d and not from_time(d["from"]):

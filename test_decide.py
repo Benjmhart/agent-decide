@@ -42,6 +42,9 @@ d.decide_files = lambda m, ms: [dict(good, agent={"pane": "a1"}, **{"from": d.fr
 assert len(d.gather("", {}, set())) == 1
 d.agents_on, d.decide_files = _af, _df
 assert "context" in d.decide_valid(dict(good, context=" "))
+_two = good["questions"] + [dict(good["questions"][0], header="Markertek", question="Row 33 Markertek: move it to A?")]
+assert "Markertek" in d.decide_valid(dict(good, questions=_two))   # Ben 2026-12-10: a second question the context never explains
+assert d.decide_valid(dict(good, questions=_two, context=good["context"] + " Markertek is row 33 of the send list.")) is None
 assert "at least one question" in d.decide_valid(dict(good, questions=[]))
 assert "options" in d.decide_valid(dict(good, questions=[{"question": "x", "options": []}]))
 two = [{"label": "a", "description": "costs one thing here", "recommended": True},
@@ -188,6 +191,13 @@ try:
     assert _refused(["--done-if", "ok", "--at", "micro", "run", os.path.join(SD, "a.sh")]) == ""
     assert "nearly the same" in _refused(["--done-if", "ok", "--at", "micro", "run", os.path.join(SD, "a.sh") + "!"])
     assert _refused(["--again", "--done-if", "ok", "--at", "micro", "run", os.path.join(SD, "a.sh") + "!"]) == ""
+    # Ben 2026-12-10: unclear errands: elided steps, a web page with no address
+    assert "leaves out steps" in _refused(["--done-if", "ok", "--at", "micro", "Tailscale admin -> Machines -> ... -> Remove"])
+    assert "no address" in _refused(["--done-if", "ok", "--at", "micro", "Web app review: open two films"])
+    assert _refused(["--done-if", "ok", "--at", "micro", "Web app review at http://10.0.0.9:8420/: open two films"]) == ""
+    assert _refused(["--done-if", "ok", "--at", "micro", "--no-page", "check the admin console cable"]) == ""
+    for x in [x for x in e.gather()[1] if x["id"] and ("10.0.0.9" in x["what"] or "cable" in x["what"])]:
+        os.remove(os.path.join(e.DIR, x["id"] + ".json"))
     for x in [x for x in e.gather()[1] if x["id"] and "a.sh" in x["what"]]:
         assert x["done_if"] == "ok" and "Done if: ok" in e.card(x, 1, 100) and not x["_gone"], x
         os.remove(os.path.join(e.DIR, x["id"] + ".json"))   # not e.close: the history test below counts closes

@@ -26,7 +26,8 @@ decide ask <<'EOF'
 EOF
 ```
 
-Then write the same question out in full in your reply (what happened, the options and their cost, your
+With several questions, the context explains each one: no row, ticket or term they must already know (a
+short question the context never mentions is refused). Then write the same question out in full in your reply (what happened, the options and their cost, your
 recommendation) and end your turn. They may answer in either place: their answer from `decide` arrives as a prompt;
 if they answer in your chat, run `decide done` to withdraw the card.
 
@@ -38,8 +39,14 @@ errands add --at <machine> --why "<your task>: what it unblocks" --done-if "<wha
 ```
 
 Check the machine's logs and state yourself first: file only what a person must do or judge. `--done-if` is
-required. `errands add` refuses an errand naming an `$OPS` script that doesn't exist, and a near-copy of your own
-open errand (`--again` if it really is a second one).
+required. `errands add` refuses an errand naming an `$OPS` script that doesn't exist, a near-copy of your own
+open errand (`--again` if it really is a second one), steps left out (`> ... >`), and a web page with no address
+(`--link` it; `--no-page` if none is involved).
+
+They do it from the card alone, at that machine, without your chat. So name the exact device or page (its URL or
+IP, the browser profile), every step as they will see it, the values to type, and what to tell you after. "Open
+port 8080 on the router" or "make a GitLab token" comes back as unclear: which router, where, which scopes, then
+what. Can you do it yourself (a browser you may drive, a script)? Do it, and file nothing.
 
 When it happens on a web page (a sign-in, a token to make, a setting to change), don't open the tab now and leave it
 waiting: give the page as a link, and they open it, marked, when they get to it:
