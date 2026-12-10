@@ -514,8 +514,19 @@ if d.curses:
         def erase(s): pass
         def refresh(s): pass
         def addstr(s, *a): pass
-        def get_wch(s): return s.keys.pop(0)
+        def nodelay(s, _): pass
+        def timeout(s, _): pass
+        def move(s, *a): pass
+        def clrtoeol(s): pass
+        def get_wch(s):   # None: a pause, nothing queued (a hand between keys)
+            k = s.keys.pop(0) if s.keys else None
+            if k is None: raise d.curses.error()
+            return k
+    d.curses.curs_set = lambda _: None
     assert d.browse(Scr([d.curses.KEY_DOWN, d.curses.KEY_DOWN, "\n"]), "t", ["a", "b"], 1) == 1
-    assert d.browse(Scr(["j", "\n"]), "t", ["a", "b", "c"], 0) == 1
+    assert d.browse(Scr(["j", None, "\n"]), "t", ["a", "b", "c"], 0) == 1
+    # a paste is not keys (Ben 2026-12-10: a pasted error marked two errands done): dropped as a command, text in a prompt
+    assert d.key(Scr(["d", "o", "n", "e", "\n", "x"])) is None and d.key(Scr(["d", None])) == "d"
+    assert d.prompt(Scr(["h", None, "a", "b\nc", None, "\n", None]), "> ") == "hab c"
     assert d.browse(Scr(["\t"]), "t", ["a"]) is None and d.browse(Scr([]), "t", []) is None
 print("ok")

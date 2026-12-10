@@ -97,12 +97,39 @@ def jump(machine, pane, via="herdr"):
 ARROWS = {"A": "up", "B": "down", "C": "right", "D": "left"}
 
 
-def key(scr):
-    """One key as a name or a character; None when the screen's timeout passes first."""
+def rest(scr):
+    """Whatever else is already waiting, read until 30 ms pass quiet. A hand never has the next key queued; a paste does."""
+    got = ""
+    scr.timeout(30)
+    try:
+        while True:
+            n = scr.get_wch()
+            got += n if isinstance(n, str) else ""
+    except curses.error:
+        pass
+    finally:
+        scr.timeout(1000)
+    return got
+
+
+def key(scr, paste=False):
+    """One key as a name or a character; None when the screen's timeout passes first. A paste (keys already queued
+    behind this one) is never keys: dropped, or with paste=True (a typed line) all of it as text, newlines as spaces
+    (Ben 2026-12-10: a pasted Google Admin error marked two errands done, its lines sent as his notes)."""
     try:
         c = scr.get_wch()
     except curses.error:
         return None
+    if isinstance(c, str) and c != "\x1b":
+        scr.nodelay(True)
+        try:
+            more = scr.get_wch()
+        except curses.error:
+            more = None
+        scr.timeout(1000)
+        if more is not None:
+            text = c + (more if isinstance(more, str) else "") + rest(scr)
+            return re.sub(r"[\r\n\t]+", " ", text) if paste else None
     if c in (curses.KEY_UP, curses.KEY_DOWN):
         return "up" if c == curses.KEY_UP else "down"
     if c in ("\n", "\r", curses.KEY_ENTER):
@@ -136,7 +163,7 @@ def prompt(scr, label):
         scr.move(h - 1, 0)
         scr.clrtoeol()
         scr.addstr(h - 1, 0, tail)
-        c = key(scr)
+        c = key(scr, paste=True)
         if c == "enter":
             break
         if c == "esc":
@@ -144,7 +171,7 @@ def prompt(scr, label):
             break
         if c == "backspace":
             s = s[:-1]
-        elif isinstance(c, str) and len(c) == 1 and c.isprintable():
+        elif isinstance(c, str) and c not in ("up", "down", "left", "right") and c.isprintable():
             s += c
     curses.curs_set(0)
     return s.strip()
