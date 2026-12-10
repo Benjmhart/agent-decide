@@ -154,6 +154,10 @@ try:
     assert e.script_done(f, {"": (d.HOST, None)}, "", "ran") == "off the list; told the agent in w2:pA"
     assert open(os.path.join(SD, "f.log")).read().startswith("RAN: Ben says he ran") and "Ben ran " in sent[-1][3], sent[-1]
     sent.pop()
+    # OPS_FROM set in an if or as a default (Ben 2026-12-10: no way to message about the nomad scripts)
+    ns = {}; exec(e.PROBE.split("ops = os.environ")[0], ns)
+    assert ns["FROM"]("x\nif a; then b; else OPS_FROM=${OPS_FROM:-wR:p1}; fi\n") == "wR:p1"
+    assert ns["FROM"]("[[ -n $X ]] || OPS_FROM=far:w2:pA\n") == "far:w2:pA" and ns["FROM"]("echo hi\n") == ""
     # parity (Ben 2026-12-08: "no way to message an agent about the outcome of a script"): OPS_FROM is the filer
     _M = {"": (d.HOST, None)}
     g = e.script_item("", _M, "~/x.sh", "why", "w2:pA")

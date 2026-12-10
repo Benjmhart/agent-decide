@@ -41,6 +41,22 @@ def GONE(text):   # the scripts a text names ($OPS/x.sh, ~/..., /...) that don't
     ps = re.findall(r"(?:\$\{?OPS\}?|~|/)[^\s\"'`()]*\.sh\b", text)
     ps = [re.sub(r"^\$\{?OPS\}?", base, os.path.expanduser(p)) for p in ps]
     return [p for p in ps if p.startswith("/") and not os.path.exists(p)]
+def FROM(body):
+    """The pane its OPS_FROM names, wherever it is set (in an if, "${OPS_FROM:-w2:pA}"). A default that names a repo
+    ("${HERDR_PANE_ID:-beast-arch:station-maintenance}", Ben 2026-12-10: no way to message about it): that repo's agent here."""
+    f = re.search(r"(?:^|[\s;(])OPS_FROM=(\S+)", body, re.M)
+    if not f: return ""
+    p = re.search(r"(?:[\w.-]+:)?w\w+:p\w+", f.group(1))
+    if p: return p.group(0)
+    d = re.search(r":-([^}]+)\}", f.group(1))
+    repo = (d.group(1) if d else f.group(1)).split(":")[-1]
+    try:
+        import subprocess
+        r = subprocess.run([os.path.expanduser("~/.local/bin/herdr"), "agent", "list"], capture_output=True, text=True, timeout=5)
+        ags = json.loads(r.stdout)["result"]["agents"]
+    except Exception:
+        return ""
+    return next((a["pane_id"] for a in ags if os.path.basename(a.get("cwd") or "") == repo), "")
 st = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
 out = {"errands": [], "scripts": []}
 ops = os.environ.get("ERRANDS_SCRIPTS") or os.environ.get("OPS")
@@ -52,10 +68,10 @@ for f in glob.glob(os.path.join(st, "errands", "*.json")):
 for s in sorted(glob.glob(os.path.join(ops, "*.sh")) if ops else []):
     try: body = open(s, encoding="utf-8", errors="replace").read()
     except OSError: continue
-    m, f = re.search(r"^# NEEDS-BEN: *(.*)$", body, re.M), re.search(r"^OPS_FROM=(\S+)", body, re.M)
+    m = re.search(r"^# NEEDS-BEN: *(.*)$", body, re.M)
     if m and not os.path.exists(s[:-3] + ".log"):
         out["scripts"].append(["~" + s[len(os.path.expanduser("~")):] if s.startswith(os.path.expanduser("~") + "/") else s,
-                               m.group(1).strip(), f.group(1) if f else ""])
+                               m.group(1).strip(), FROM(body)])
 print(json.dumps(out))
 '''
 
