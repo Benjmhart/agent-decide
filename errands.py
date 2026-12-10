@@ -29,7 +29,7 @@ its .log when it runs); its OPS_FROM= line names the agent its outcome goes to, 
 library; shares decide.py's machine list and prompt.
 """
 import contextlib, json, os, shlex, shutil, subprocess, sys, textwrap, time
-from decide import browse, remember, history, HOST, STATE_ROOT, from_time, later, when, machines, submit, git_repo, whoami, jump, key, prompt, curses
+from decide import relayed, relay_bundle, relay_op, browse, remember, history, HOST, STATE_ROOT, from_time, later, when, machines, submit, git_repo, whoami, jump, key, prompt, curses
 
 DIR = os.path.join(STATE_ROOT, "errands")
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
@@ -77,6 +77,8 @@ print(json.dumps(out))
 
 
 def probe(m, ms):
+    if relayed(m, ms):
+        return relay_bundle(m).get("errands")
     cmd = ["python3", "-c", PROBE] if not m else SSH + [ms[m][1], "python3 -c " + shlex.quote(PROBE)]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
@@ -513,7 +515,9 @@ def close_one(e, ms, note, tell, quiet=False):
     print_ = out.append if quiet else print
     eid, m = e["id"], e["_m"]
     rel = f".local/state/errands/{eid}.json"
-    if m:
+    if relayed(m, ms):
+        relay_op(m, {"op": "rm", "path": rel})
+    elif m:
         subprocess.run(SSH + [ms[m][1], "rm -f " + shlex.quote(rel)], capture_output=True, timeout=15, stdin=subprocess.DEVNULL)
     else:
         os.remove(os.path.join(DIR, eid + ".json"))
@@ -545,7 +549,9 @@ def script_done(e, ms, note="", kind="skipped"):
              "dropped": "DROPPED: Ben marked this script no longer needed"}[kind]
             + f" (errands, {time.strftime('%Y-%m-%d %H:%M')})" + (f": {note}" if note else "") + "\n")
     log, m = s[:-3] + ".log", e["_m"]
-    if m:
+    if relayed(m, ms):
+        relay_op(m, {"op": "append", "path": log, "content": text})
+    elif m:
         dest = '"$HOME"/' + shlex.quote(log[2:]) if log.startswith("~/") else shlex.quote(log)
         r = subprocess.run(SSH + [ms[m][1], "cat >> " + dest], input=text, capture_output=True, text=True, timeout=15)
         if r.returncode:
@@ -568,7 +574,9 @@ def reopen(e, ms):
     m, was = e["_m"], e.pop("_closed")
     e.pop("_closed_at", None)
     body = json.dumps({k: v for k, v in e.items() if not k.startswith("_")}, ensure_ascii=False, indent=1)
-    if m:
+    if relayed(m, ms):
+        relay_op(m, {"op": "write", "path": f".local/state/errands/{e['id']}.json", "content": body})
+    elif m:
         r = subprocess.run(SSH + [ms[m][1], "mkdir -p .local/state/errands && cat > " + shlex.quote(f".local/state/errands/{e['id']}.json")],
                            input=body, capture_output=True, text=True, timeout=15)
         if r.returncode:

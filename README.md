@@ -217,6 +217,15 @@ copy of `tabs.py`.
 decide asks the connectors (herdr knows its machines), and without those it looks at this machine only. Question and
 errand files are read over ssh.
 
+**A machine you can't ssh to** (one kept outbound-only) can relay instead: on it, `decide relay install DESK` runs
+`decide relay DESK` every minute (a systemd user timer). Each round it collects what you did on DESK with its
+questions, errands and waiting scripts, and applies it. Then it pushes a fresh snapshot of them, with its agents'
+states, to DESK's `~/.local/state/relay/`. decide and errands on DESK show that machine like any other. Your answers
+and notes go into an outbox there and reach its agents within a minute, marked `(relayed from DESK)`. Only the relaying machine
+connects, and it applies only what decide and errands produce: a prompt or keys to one of its agents, removing or
+writing a question or errand file, a line in a waiting script's log. `o` (open the chat) doesn't work over the relay.
+A snapshot more than 10 minutes old is not shown.
+
 **Agents** are reached through connectors: executables named `decide-connector-NAME` on PATH, run on the agent's own
 machine. Each question file records the connector of the agent that asked. Two ship in `connectors/`:
 

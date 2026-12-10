@@ -507,6 +507,37 @@ else:
         assert t.link_valid({"url": "https://a", "js": ""}) and t.link_valid({"url": "https://a", "js": "1"}) is None
     finally:
         ch.kill(); srv.shutdown()
+# the relay (Ben 2026-12-10: micro's errands and questions on beast-arch, which can't ssh to micro)
+import errands as E_
+os.makedirs(d.RELAY_DIR, exist_ok=True)
+card = dict(good, id="c1", agent={"pane": "a1", "machine": "far"}, source="ask")
+er = {"id": "ff01", "at": d.HOST, "what": "plug in the key", "agent": {"repo": "fleet", "machine": "far", "pane": "a1", "via": "fake"}}
+json.dump({"host": "far", "agents": {"fake": [{"id": "a1", "name": "fleet", "state": "idle", "seq": 1}]}, "decide": [card],
+           "errands": {"errands": [er], "scripts": [["~/ops/far-x.sh", "reboot", "a1"]]}}, open(os.path.join(d.RELAY_DIR, "far.json"), "w"))
+ms = d.machines()
+assert ms["far"] == ("far", "relay") and d.decide_files("far", ms) == [card], ms
+assert [a["pane_id"] for a in d.agents_on("far", ms, "fake")] == ["a1"]
+assert [x["id"] for x in E_.probe("far", ms)["errands"]] == ["ff01"]
+d.submit("far", "a1", "hello", "fake", ms)   # a write: into the outbox, not over ssh
+d.decide_remove("far", ms, "a1")
+E_.close_one(dict(er, _m="far"), ms, "", False, quiet=True)
+E_.script_done({"script": "~/ops/far-x.sh", "_m": "far", "agent": {}}, ms, "", "dropped")
+ops = d.relay_ops("far")
+assert [o["op"] for o in ops] == ["connect", "rm", "rm", "append"] and ops[0]["args"] == ["prompt", "a1", "hello"], ops
+assert d.decide_files("far", ms) == [] and E_.probe("far", ms) == {"errands": [], "scripts": []}   # gone here at once
+try:
+    d.connect("far", ms, "fake", "jump", "x"); raise AssertionError("jump over the relay")
+except RuntimeError: pass
+# the relaying machine applies only what decide/errands make
+os.makedirs(d.DECIDE_DIR, exist_ok=True); open(os.path.join(d.DECIDE_DIR, "a1.json"), "w").write("{}")
+assert d.relay_apply({"op": "rm", "path": ".local/state/decide/a1.json"}, "desk").startswith("removed")
+assert not os.path.exists(os.path.join(d.DECIDE_DIR, "a1.json"))
+for bad in [{"op": "rm", "path": ".ssh/id_ed25519"}, {"op": "rm", "path": ".local/state/decide/../../x.json"},
+            {"op": "write", "path": ".local/state/errands/ab.json", "content": '{"id": "zz"}'},
+            {"op": "append", "path": "/etc/passwd", "content": "x"}, {"op": "connect", "via": "fake", "args": ["prompt", "w9:p9", "x"]},
+            {"op": "connect", "via": "fake", "args": ["run", "a1", "x"]}, {"op": "shell", "path": "x"}]:
+    assert d.relay_apply(bad, "desk").startswith("refused"), bad
+assert d.relay_apply({"op": "write", "path": ".local/state/errands/ab.json", "content": '{"id": "ab"}'}, "desk").startswith("wrote")
 # Tab's list (Ben 2026-12-09): ↓↓ wraps past the end, Enter returns that index, Tab/q returns None and opens nothing
 if d.curses:
     class Scr:

@@ -8,6 +8,9 @@
   decide done         an agent: its question was settled another way (Ben answered in the chat): remove it
   decide hooks [remove]   Claude Code's AskUserQuestion hooks in ~/.claude/settings.json (its questions show up too)
   decide pre|post     run by those hooks
+  decide relay TARGET...           one round: TARGET's answers for this machine applied, this machine's questions and
+                                   errands pushed to it (a machine TARGET can't ssh to; it only connects out)
+  decide relay install TARGET...   that every minute (a systemd user timer)
 
 decide reads no screen and runs no model: it shows only the question files agents write (one per pane, in
 ~/.local/state/decide/). Machines: ~/.config/decide/machines ("name ssh-target" per line), else what the connectors
@@ -39,7 +42,15 @@ def connectors():
 
 
 def connect(m, ms, via, *args, timeout=15):
-    """Run connector `via` with args on machine m ("" here); its stdout. RuntimeError when it fails."""
+    """Run connector `via` with args on machine m ("" here); its stdout. RuntimeError when it fails. A relayed machine:
+    its agents from its last snapshot; a prompt or keys queued in its outbox; nothing else."""
+    if relayed(m, ms):
+        if args[0] == "agents":
+            return json.dumps(relay_bundle(m).get("agents", {}).get(via, []))
+        if args[0] not in RELAY_VERBS:
+            raise RuntimeError(f"{m} is reached by relay only: no {args[0]} over it")
+        relay_op(m, {"op": "connect", "via": via, "args": list(args)})
+        return ""
     cmd = [PREFIX + via, *args]
     if m:
         cmd = SSH + [ms[m][1], 'PATH="$HOME/.local/bin:$PATH" ' + shlex.join(cmd)]
@@ -53,11 +64,16 @@ def machines():
     """{label: (name shown, ssh target)}: this machine ("") and the others, from the machines file (one "name
     ssh-target" per line, # comments) or, without one, from the connectors that know machines (herdr's list)."""
     out = {"": (HOST, None)}
+    for f in glob.glob(os.path.join(RELAY_DIR, "*.json")):   # a machine that relays to this one (ssh can't reach it)
+        name = os.path.basename(f)[:-5]
+        with contextlib.suppress(OSError):
+            if name != HOST and time.time() - os.path.getmtime(f) < RELAY_FRESH:
+                out[name] = (name, "relay")
     try:
         for ln in open(MACHINES_FILE, encoding="utf-8"):
             f = ln.split("#")[0].split()
             if len(f) >= 2 and f[0] != HOST:
-                out[f[0]] = (f[0], f[1])
+                out.setdefault(f[0], (f[0], f[1]))
         return out
     except OSError:
         pass
@@ -417,13 +433,165 @@ def decide_hook(when):
             pass
 
 
+# The relay (Ben 2026-12-10: micro's errands and questions on beast-arch, which can't ssh to micro; micro stays
+# outbound-only). The relaying machine runs `decide relay TARGET` every minute: it takes TARGET's outbox (what Ben
+# did there with its items), applies what it allows, and pushes a snapshot (agents, questions, errands). TARGET shows
+# the snapshot as one more machine; every write to that machine goes into the outbox instead of over ssh.
+RELAY_DIR = os.path.join(STATE_ROOT, "relay")
+RELAY_FRESH = 600   # s: an older snapshot means the relay stopped: its machine is not shown
+RELAY_VERBS = ("prompt", "keys", "text")
+
+
+def relayed(m, ms):
+    return bool(m) and (ms or {}).get(m, (None, None))[1] == "relay"
+
+
+def relay_op(m, op):
+    os.makedirs(RELAY_DIR, exist_ok=True)
+    with open(os.path.join(RELAY_DIR, m + ".outbox.jsonl"), "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(dict(op, at=time.time()), ensure_ascii=False) + "\n")
+
+
+def relay_ops(m):
+    """What Ben did here for machine m that it has not applied yet (its outbox, and any it took but hasn't confirmed)."""
+    ops = []
+    for f in sorted(glob.glob(os.path.join(RELAY_DIR, m + ".outbox*.jsonl"))):
+        with contextlib.suppress(OSError):
+            for ln in open(f, encoding="utf-8"):
+                with contextlib.suppress(ValueError):
+                    ops.append(json.loads(ln))
+    return ops
+
+
+def relay_bundle(m):
+    """Machine m's last snapshot, less what is already answered or closed here and on its way."""
+    try:
+        with open(os.path.join(RELAY_DIR, m + ".json"), encoding="utf-8") as fh:
+            b = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    er = b.setdefault("errands", {"errands": [], "scripts": []})
+    for op in relay_ops(m):
+        p = op.get("path") or ""
+        if op.get("op") == "rm":
+            b["decide"] = [x for x in b.get("decide", []) if ".local/state/decide/" + str(x.get("agent", {}).get("pane", "")).replace(":", "_") + ".json" != p]
+            er["errands"] = [x for x in er.get("errands", []) if f".local/state/errands/{x.get('id')}.json" != p]
+        elif op.get("op") == "write":
+            with contextlib.suppress(ValueError, TypeError):
+                er["errands"] = [x for x in er.get("errands", []) if f".local/state/errands/{x.get('id')}.json" != p] + [json.loads(op["content"])]
+        elif op.get("op") == "append":
+            er["scripts"] = [x for x in er.get("scripts", []) if x[0][:-3] + ".log" != p]
+    return b
+
+
+def relay_apply(op, src):
+    """One op from TARGET's outbox, here, if it is one decide or errands makes: a prompt (marked as from src) or keys
+    to one of this machine's agents, or removing/writing a question or errand file, or a line in a waiting $OPS
+    script's log. Anything else is refused: TARGET can't reach past these. A message."""
+    k, home = op.get("op"), os.path.expanduser("~")
+    state = lambda p: os.path.join(STATE_ROOT, p[len(".local/state/"):])   # the op's path names it from $HOME
+    if k == "connect":
+        via, args = op.get("via"), op.get("args") or []
+        if via not in connectors() or len(args) != 3 or args[0] not in RELAY_VERBS or not all(isinstance(x, str) for x in args):
+            return f"refused: {str(args)[:60]}"
+        if args[1] not in {a["pane_id"] for a in agents_on("", {"": (HOST, None)}, via)}:
+            return f"refused: {args[1]} is no agent here"
+        if args[0] == "prompt":
+            args = [args[0], args[1], args[2] + f"\n(relayed from {src})"]   # its [decide]/[errands] prefix stays first
+        connect("", {}, via, *args, timeout=20)
+        return f"{args[0]} to {args[1]}"
+    p = op.get("path")
+    if not isinstance(p, str):
+        return "refused: no path"
+    if k == "rm" and re.fullmatch(r"\.local/state/(decide|errands)/[\w.-]+\.json", p):
+        with contextlib.suppress(OSError):
+            os.remove(state(p))
+        return f"removed {p}"
+    if k == "write" and re.fullmatch(r"\.local/state/errands/\w+\.json", p):
+        try:
+            e = json.loads(op.get("content") or "")
+        except ValueError:
+            return "refused: not JSON"
+        if not isinstance(e, dict) or f".local/state/errands/{e.get('id')}.json" != p:
+            return "refused: not that errand"
+        os.makedirs(os.path.dirname(state(p)), exist_ok=True)
+        with open(state(p), "w", encoding="utf-8") as fh:
+            fh.write(op["content"])
+        return f"wrote {p}"
+    if k == "append":
+        ops = os.path.realpath(os.environ.get("ERRANDS_SCRIPTS") or os.environ.get("OPS") or os.path.join(home, ".local/state/ops"))
+        f = os.path.realpath(os.path.expanduser(p))
+        if os.path.dirname(f) == ops and f.endswith(".log") and os.path.exists(f[:-4] + ".sh") and isinstance(op.get("content"), str):
+            with open(f, "a", encoding="utf-8") as fh:
+                fh.write(op["content"])
+            return f"logged {p}"
+    return f"refused: {k} {p[:60]}"
+
+
+def relay_here():
+    """This machine's snapshot: each connector's agents, the question files, the errands and waiting scripts."""
+    import errands
+    ags = {}
+    for c in connectors():
+        with contextlib.suppress(RuntimeError, OSError, ValueError, subprocess.TimeoutExpired):
+            ags[c] = json.loads(connect("", {}, c, "agents"))
+    return {"host": HOST, "at": time.time(), "agents": ags, "decide": decide_files("", {}),
+            "errands": errands.probe("", {}) or {"errands": [], "scripts": []}}
+
+
+def relay(targets):
+    """`decide relay TARGET...`: one round per target: take its outbox for this machine, apply it, push a snapshot."""
+    me = shlex.quote(HOST)
+    for t in targets:
+        take = ("cd .local/state/relay 2>/dev/null || exit 0; f=" + me + ".outbox.jsonl; [ -e \"$f\" ] && mv \"$f\" "
+                + me + ".outbox.taking-$$.jsonl; for g in " + me + ".outbox.taking-*.jsonl; do [ -e \"$g\" ] && echo \"#FILE $g\" && cat \"$g\"; done; true")
+        r = subprocess.run(SSH + [t, "sh -c " + shlex.quote(take)], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        if r.returncode:
+            print(f"{t}: unreachable ({r.stderr.strip()[:120]})")
+            continue
+        taken = []
+        for ln in r.stdout.splitlines():
+            if ln.startswith("#FILE "):
+                taken.append(ln[6:].strip())
+                continue
+            try:
+                op = json.loads(ln)
+                said = relay_apply(op, t) if isinstance(op, dict) else "refused: not an op"
+            except ValueError:
+                said = "refused: not JSON"
+            except Exception as x:   # one op failing (an agent gone) must not stop the rest
+                said = f"failed ({x})"
+            print(f"{t}: {said}")
+        push = ("mkdir -p .local/state/relay && cd .local/state/relay && cat > " + me + ".json.tmp && mv " + me + ".json.tmp "
+                + me + ".json" + "".join(" && rm -f " + shlex.quote(f) for f in taken if re.fullmatch(r"[\w.-]+", f)))
+        r = subprocess.run(SSH + [t, "sh -c " + shlex.quote(push)], input=json.dumps(relay_here(), ensure_ascii=False), capture_output=True, text=True, timeout=30)
+        print(f"{t}: snapshot " + ("pushed" if r.returncode == 0 else f"not pushed ({r.stderr.strip()[:120]})"))
+
+
+def relay_install(targets):
+    """A systemd user timer: `decide relay TARGET...` every minute."""
+    d = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "systemd", "user")
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "decide-relay.service"), "w", encoding="utf-8") as fh:
+        fh.write("[Unit]\nDescription=decide relay: this machine's questions and errands to " + " ".join(targets) +
+                 "\n\n[Service]\nType=oneshot\nExecStart=" + shlex.join([sys.executable, os.path.abspath(__file__), "relay", *targets]) + "\n")
+    with open(os.path.join(d, "decide-relay.timer"), "w", encoding="utf-8") as fh:
+        fh.write("[Unit]\nDescription=decide relay every minute\n\n[Timer]\nOnBootSec=1min\nOnUnitActiveSec=1min\n\n"
+                 "[Install]\nWantedBy=timers.target\n")
+    subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
+    subprocess.run(["systemctl", "--user", "enable", "--now", "decide-relay.timer"], check=True)
+    print(f"decide-relay.timer on: every minute to {' '.join(targets)} (journalctl --user -u decide-relay)")
+
+
 READ_FILES = ("import glob, json, os; d = os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'), 'decide'); "
               "out = []\nfor f in glob.glob(os.path.join(d, '*.json')):\n  try: out.append(json.load(open(f, encoding='utf-8')))\n"
               "  except (OSError, ValueError): pass\nprint(json.dumps(out))")
 
 
 def decide_files(m, ms):
-    """The question files on machine m (here, or over ssh)."""
+    """The question files on machine m (here, over ssh, or its relay snapshot)."""
+    if relayed(m, ms):
+        return relay_bundle(m).get("decide", [])
     if not m:
         out = []
         for f in glob.glob(os.path.join(DECIDE_DIR, "*.json")):
@@ -449,6 +617,8 @@ def decide_remove(m, ms, pane):
             pass
         return
     rel = ".local/state/decide/" + pane.replace(":", "_") + ".json"
+    if relayed(m, ms):
+        return relay_op(m, {"op": "rm", "path": rel})
     subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", ms[m][1], "rm -f " + shlex.quote(rel)],
                    capture_output=True, timeout=15, stdin=subprocess.DEVNULL)
 
@@ -547,6 +717,8 @@ def decide_send(a, d, answers, ms):
     decide_remove(m, ms, p)
     with contextlib.suppress(OSError):
         remember("decide", {"agent": a, "card": d, "said": said})
+    if relayed(m, ms):
+        return "; ".join(said) + f": queued for {ms[m][0]} (it collects within a minute)"
     for _ in range(12):
         time.sleep(0.5)
         x = next((x for x in agents_on(m, ms, a["via"]) if x["pane_id"] == p), None)
@@ -944,6 +1116,10 @@ def main(args):
             os.replace(path + ".decide-tmp", path)
         print(f"{path}: hooks {'removed' if args[1:2] == ['remove'] else 'in'} ({'changed' if new != cur else 'already so'}); "
               "Claude sessions pick them up when they (re)start")
+    elif cmd == "relay" and args[1:2] == ["install"] and args[2:]:
+        relay_install(args[2:])
+    elif cmd == "relay" and args[1:]:
+        relay(args[1:])
     elif cmd == "":
         decide()
     elif cmd == "again":
