@@ -651,7 +651,7 @@ def gather(m, ms, asked):
         if d and (d.get("source") != "selector" or st in ("blocked", "unknown")):   # unknown: a connector without state
             out.append((a, d, ""))
         elif st == "blocked":
-            out.append((a, None, "blocked on something that is no decide question"))
+            out.append((a, None, "waiting on you in its chat: a permission prompt or a menu that decide can't show here"))
         elif a.get("asked_in_prose"):
             k = f"{a['host']}/{p}/{a.get('state_change_seq')}"
             if k not in asked:
