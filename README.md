@@ -95,7 +95,8 @@ laptop's browser (by the same name, from that machine's browsers file). `TABS_OP
 before. `errands list` names the hidden ones on a last "later" line; `errands done` and `drop` still find them.
 
 On the screen, each errand offers: **done** (with a note for the agent), **skip**, **stale** (ask the agent whether it
-still matters), **unclear** (ask the agent to rewrite it, with what is missing), **open the page** (`l`, when it has a link), **stage it** (ask the agent to set it
+still matters), **unclear** (ask the agent to rewrite it, with what is missing; stale and unclear take it off your list until the
+agent files it again, `r` brings it back), **open the page** (`l`, when it has a link), **stage it** (ask the agent to set it
 up in the browser or app, or again), **message** (one line to the agent; the errand stays), **drop**, and **open the agent's chat**. The ones that prompt the agent do it in the
 background and move on to the next errand. `Tab` lists every open errand, one line each: go straight to any of them. `p` goes back one, past this run's into the ones you closed before
 (`errands again` starts there): one done or dropped by mistake can be **reopened**, filed again as it was, its agent

@@ -218,7 +218,8 @@ try:
     assert "For: the " in out and "errands done ID" in out, out
     # what the screen's stale and unclear tell the agent: its errand, and how to fix it
     f = dict(id="ab12", at="micro", what="touch the key")
-    assert "`errands drop ab12`" in e.STALE.format(**f, note="") and '"touch the key"' in e.STALE.format(**f, note="")
+    assert "off his list" in e.STALE.format(**f, note="") and "off his list" in e.UNCLEAR.format(**f, note="") and \
+        "do that and file nothing" in e.UNCLEAR.format(**f, note="") and '"touch the key"' in e.STALE.format(**f, note="")
     assert '"touch the key"' in e.STAGE.format(**f, note="") and "on micro" in e.STAGE.format(**f, note="")
     assert e.MESSAGE.format(**f, note="step 1 done") == '[errands] Ben, on your errand ab12 at micro ("touch the key"): step 1 done'
     assert "Ben: which key?." in e.UNCLEAR.format(**f, note=" Ben: which key?.") and "errands add" in e.UNCLEAR.format(**f, note="")

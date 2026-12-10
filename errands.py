@@ -181,8 +181,8 @@ def show(here=False):
         print("\n" + HOWTO)
 
 
-STALE = ("[errands] Ben flagged your errand {id} at {at} as stale: \"{what}\". Check whether it is still needed: if not, "
-         "`errands drop {id}`; if it is, drop it and file it again as it stands now (`errands add`).{note}")
+STALE = ("[errands] Ben flagged your errand {id} at {at} as stale: \"{what}\". It is off his list now. If it is still "
+         "needed, file it again as it stands now (`errands add`); if not, nothing to do.{note}")
 STAGE = ("[errands] Ben is about to do your errand {id} at {at}: \"{what}\". Stage it for him now on {at}: open what it "
          "needs in the right browser profile or app (the exact page, signed in where you can, fields filled as far as you "
          "may), or re-stage it if it was closed, then say in your reply that it is ready and where.{note}")
@@ -192,9 +192,10 @@ STALE_S = ("[ops] Ben flagged your script {script} at {at} as stale. Check wheth
 MESSAGE_S = "[ops] Ben, on your script {script} at {at}: {note}"
 UNCLEAR_S = ("[ops] Ben couldn't run your script {script} at {at} from what it says.{note} Make its # NEEDS-BEN line say "
              "exactly what he must do and have ready (which password, key or device), and what it will ask him.")
-UNCLEAR = ("[errands] Ben couldn't do your errand {id} at {at} from its instructions: \"{what}\".{note} Rewrite it so it "
-           "stands alone at that machine (exact steps, paths, URLs, what to tell you after): `errands drop {id}`, then "
-           "`errands add` again.")
+UNCLEAR = ("[errands] Ben couldn't do your errand {id} at {at} from its instructions: \"{what}\".{note} It is off his "
+           "list now. His note comes first: if it asks you to do it yourself (steer the browser, automate it), do that and "
+           "file nothing. Otherwise file it again with `errands add`, rewritten so it stands alone at that machine (exact "
+           "steps, paths, URLs, everything his note says is missing, what to tell you after).")
 
 
 def tui(scr, here=False, back=0):
@@ -238,6 +239,13 @@ def tui(scr, here=False, back=0):
             raise RuntimeError(f"its agent is on {a['machine']}, which isn't reachable from here")
         submit(m, a["pane"], via=a.get("via") or "herdr", ms=ms, text=text)
         return f"told {who(e)}"
+
+    def send_back(e, text):
+        """Stale or unclear: an errand leaves Ben's list as it goes back, so he never meets it again before the agent's
+        rewrite (Ben 2026-12-10: "still getting repeat errands"); r reopens it. A script stays until its .log."""
+        if e["id"]:
+            close_one(e, ms, "", False, quiet=True)
+        return tell(e, text)
 
     def draw(e, n, items_, sel):
         h, w = scr.getmaxyx()
@@ -351,10 +359,14 @@ def tui(scr, here=False, back=0):
                 bg(f"{e['id']} done", lambda e=e, note=note: close_one(e, ms, note, True, quiet=True))
                 e["_closed"], e["_closed_at"] = "done", time.strftime("%Y-%m-%dT%H:%M:%S%z")
             elif k == "t":
-                bg(f"{e['id'] or e['script']} stale", lambda e=e, f=fill: tell(e, globals()["STALE" + S].format(**f, note="")))
+                bg(f"{e['id'] or e['script']} stale", lambda e=e, f=fill: send_back(e, globals()["STALE" + S].format(**f, note="")))
+                if e["id"]:
+                    e["_closed"], e["_closed_at"] = "sent back", time.strftime("%Y-%m-%dT%H:%M:%S%z")
             elif k == "u":
                 note = prompt(scr, "What is missing (Enter to skip): ")
-                bg(f"{e['id'] or e['script']} unclear", lambda e=e, f=fill, note=note: tell(e, globals()["UNCLEAR" + S].format(**f, note=f" Ben: {note}" + ("" if note[-1] in ".?!" else ".") if note else "")))
+                bg(f"{e['id'] or e['script']} unclear", lambda e=e, f=fill, note=note: send_back(e, globals()["UNCLEAR" + S].format(**f, note=f" Ben: {note}" + ("" if note[-1] in ".?!" else ".") if note else "")))
+                if e["id"]:
+                    e["_closed"], e["_closed_at"] = "sent back", time.strftime("%Y-%m-%dT%H:%M:%S%z")
             elif k == "m":
                 note = prompt(scr, "Message to the agent: ")
                 if not note:
