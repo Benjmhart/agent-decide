@@ -14,7 +14,7 @@ The connector interface (any executable named decide-connector-NAME on PATH; JSO
 decide runs every command but jump on the agent's own machine (over ssh for another), so a connector only ever
 acts locally. Standard library only.
 """
-import glob, json, os, subprocess, sys, tempfile, time
+import glob, json, os, shutil, subprocess, sys, tempfile, time
 
 HERDR = os.environ.get("HERDR_BIN_PATH") or "herdr"
 
@@ -26,12 +26,11 @@ def herdr(*args, timeout=5):
         except subprocess.TimeoutExpired:
             p.kill()
             p.wait()
-            # herdr --machine removes its $TMPDIR/herdr-api-ssh-<pid>-*.sock only on a normal exit (2026-12-10)
-            for f in glob.glob(os.path.join(tempfile.gettempdir(), f"herdr-api-ssh-{p.pid}-*.sock")):
-                try:
-                    os.remove(f)
-                except OSError:
-                    pass
+            # herdr --machine removes its $TMPDIR/herdr-api-ssh-<pid>-*.sock and herdr-ssh-<pid>-*/ only on a normal
+            # exit (2026-12-10, herdrdev/herdr#6291)
+            t = tempfile.gettempdir()
+            for f in glob.glob(os.path.join(t, f"herdr-api-ssh-{p.pid}-*")) + glob.glob(os.path.join(t, f"herdr-ssh-{p.pid}-*")):
+                shutil.rmtree(f, ignore_errors=True) if os.path.isdir(f) else os.remove(f) if os.path.exists(f) else None
             raise
     r = subprocess.CompletedProcess(args, p.returncode, out, err)
     if r.returncode:
