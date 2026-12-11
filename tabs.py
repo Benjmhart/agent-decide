@@ -309,9 +309,22 @@ const fill = async (field, value, wait = 10000) => {
     await new Promise(r => setTimeout(r, 250));
   }
   if (el.type === "checkbox" || el.type === "radio") { if (el.checked !== !!value) el.click(); return el; }
-  const proto = el instanceof HTMLSelectElement ? HTMLSelectElement : el instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement;
-  Object.getOwnPropertyDescriptor(proto.prototype, "value").set.call(el, value);
-  for (const e of ["input", "change"]) el.dispatchEvent(new Event(e, {bubbles: true}));
+  const set = (el) => {
+    const proto = el instanceof HTMLSelectElement ? HTMLSelectElement : el instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement;
+    Object.getOwnPropertyDescriptor(proto.prototype, "value").set.call(el, value);
+    for (const e of ["input", "change"]) el.dispatchEvent(new Event(e, {bubbles: true}));
+  };
+  set(el);
+  // a page that redraws its form after load (GitHub's comment box, Ben 2026-12-11: errand 32ab opened empty) loses the
+  // value: for 6 s, put it back, until the human types or pastes anything
+  let human = false; const mark = (e) => { if (e.isTrusted) human = true; };
+  for (const ev of ["keydown", "paste"]) document.addEventListener(ev, mark, true);
+  const until = Date.now() + 6000, again = () => {
+    if (human || Date.now() > until) return ["keydown", "paste"].forEach((ev) => document.removeEventListener(ev, mark, true));
+    const e2 = find(); if (e2 && e2.value !== String(value)) set(e2);
+    setTimeout(again, 300);
+  };
+  setTimeout(again, 300);
   return el;
 };
 """

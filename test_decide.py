@@ -479,9 +479,12 @@ if not CHROME:
 else:
     PAGE = b"""<title>Login</title><body>Welcome<script>setTimeout(() => document.body.insertAdjacentHTML("beforeend",
                "<button>Sign in</button><label>Your name <input id=n></label><input type=checkbox name=ok>"), 1500)</script>"""   # the button comes late, as on a real sign-in page
+    SWAP = b"""<title>Issue</title><textarea placeholder="Comment here"></textarea><script>setTimeout(() => {
+               const t = document.querySelector("textarea"), n = t.cloneNode(); n.value = ""; t.replaceWith(n) }, 800)</script>"""   # redrawn after load, as GitHub's
     class H(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
-            self.send_response(200); self.send_header("content-type", "text/html"); self.end_headers(); self.wfile.write(PAGE)
+            self.send_response(200); self.send_header("content-type", "text/html"); self.end_headers()
+            self.wfile.write(SWAP if "swap" in self.path else PAGE)
         log_message = lambda *a: None
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -529,6 +532,10 @@ else:
         assert "js: Ben/true" in r, r
         r = t.open_link(t.link_from(url + "?g", "work", js='await fill("css:#none", "x", 500)'), owner, "story 1.1", on="")
         assert "js failed" in r and "no field css:#none" in r, r
+        r = t.open_link(t.link_from(url.replace("/login", "/swap"), "work", js='await fill("Comment here", "hi")'), owner, "story 1.1", on="")
+        sw = next(p["id"] for p in t.pages(port) if "/swap" in p["url"])
+        time.sleep(2)
+        assert t.ws_eval(port, sw, "document.querySelector('textarea').value") == "hi", "a form redrawn after load keeps the value"
         assert t.link_valid({"url": "https://a", "js": ""}) and t.link_valid({"url": "https://a", "js": "1"}) is None
         # wait (Ben 2026-12-11: "the agent steers, I only sign in and approve"): the look's errand closes itself once
         # the page leaves the sign-in (a 2FA step still counts as signing in), and the agent hears it from the wait
