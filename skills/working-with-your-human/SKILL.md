@@ -40,21 +40,40 @@ errands add --at <machine> --why "<your task>: what it unblocks" --done-if "<wha
 
 Check the machine's logs and state yourself first: file only what a person must do or judge. `--done-if` is
 required. `errands add` refuses an errand naming an `$OPS` script that doesn't exist, a near-copy of your own
-open errand (`--again` if it really is a second one), steps left out (`> ... >`), and a web page with no address
-(`--link` it; `--no-page` if none is involved).
+open errand (`--again` if it really is a second one), steps left out (`> ... >`), a web page with no address
+(`--link` it; `--no-page` if none is involved), and page work you can do yourself (below; `--only-human "why"` when
+you truly can't).
 
 They do it from the card alone, at that machine, without your chat. So name the exact device or page (its URL or
 IP, the browser profile), every step as they will see it, the values to type, and what to tell you after. "Open
 port 8080 on the router" or "make a GitLab token" comes back as unclear: which router, where, which scopes, then
-what. Can you do it yourself (a browser you may drive, a script)? Do it, and file nothing.
+what. Can you do it yourself (a browser you may drive, a script)? Do it, and file nothing, or only the part that is theirs.
 
-When it happens on a web page (a sign-in, a token to make, a setting to change), don't open the tab now and leave it
-waiting: give the page as a link, and they open it, marked, when they get to it:
+## On a web page: you steer, they sign in and approve
+
+Drive the page yourself, in your own tab (`tabs use`, below; the browser-steering skill): read it, fill it, create
+the token or the group, copy the value, compare, check. Their part is only what you can't or mustn't do: a sign-in or
+2FA, a CAPTCHA, a payment, an approval or a final click that is theirs (send, publish, delete, accept terms), their
+own words or judgment, a device in their hands. Split mixed work: do the page part, file only theirs. When you reach
+their part:
 
 ```
-errands add --at <machine> --why "story 3.2: the deploy token" --task "story 3.2" --done-if "the token is in my chat" \
-  --link https://example.com/settings/tokens --browser <name> \
-  --point "Generate token|click this last" --point "css:#scopes|tick repo and workflow" "make a token, paste it to me"
+# point at the spot first (point-here), then:
+tabs look <tab> "sign in as the work account (Google); leave the tab open"   # 👉, and an errand at this machine
+tabs wait <tab>     # run it in the background: it returns once they are through, and closes that errand itself
+```
+
+`tabs wait` returns when the page leaves the one it was on for one that is no sign-in, 2FA or challenge page; give
+`--until 'JS'` (true in the tab when they're through) when the URL won't change (a dialog, an approval button). Then
+carry on in the tab. Exit 1 after `--minutes` (30): the errand stays open, wait again or ask. Exit 2: they closed the tab.
+
+When their part is for later (they're away, a renewal next week), don't leave a tab waiting: give the page as a
+link, and they open it, marked, when they get to it:
+
+```
+errands add --at <machine> --why "story 3.2: CI minutes" --task "story 3.2" --done-if "the page shows the card ending 4242" \
+  --link https://example.com/settings/billing --browser <name> \
+  --point "Add payment method|add the company card here" "add the company card (Visa ending 4242) as the payment method"
 ```
 
 More than one page? Give `--link` again for each, its `--browser`, `--point`s and `--js` after it. A form to fill?
@@ -88,9 +107,10 @@ instead of guessing: the host for `sudo-from`, for `errands add --at`, for a bro
    `tabs mine` lists yours.
 3. **Showing them where.** On a page they must act on (sign-in, 2FA, payment, a confirmation only they may click), use
    the point-here skill if it is installed: a numbered box and arrow on the spot, instead of a description.
-4. **Sending them there.** When they don't need to see it yet, prefer an errand or decision with `--link` (above):
-   no tab waits open. For a tab you already have, `tabs look <id> "sign in as the work account, then tell me"` marks it 👉 and files the
-   errand for this machine; they bring the tab to the front from `errands`, and done there tells you.
+4. **Handing them the tab.** `tabs look <id> "sign in as the work account"` marks it 👉 and files the errand for this
+   machine (they bring the tab to the front from `errands`); `tabs wait <id>` in the background returns when they
+   are through and closes that errand, so you carry on without them marking anything done. For later, an errand or
+   decision with `--link` (above): no tab waits open.
 5. **Done with the task.** `tabs close --task "story 3.2"` closes all your tabs for it. `tabs keep <id>` answers the
    sweep's "still needed?" question. `tabs release <id>` hands a tab over to them.
 

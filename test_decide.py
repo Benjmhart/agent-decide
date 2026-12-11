@@ -196,7 +196,22 @@ try:
     assert "no address" in _refused(["--done-if", "ok", "--at", "micro", "Web app review: open two films"])
     assert _refused(["--done-if", "ok", "--at", "micro", "Web app review at http://10.0.0.9:8420/: open two films"]) == ""
     assert _refused(["--done-if", "ok", "--at", "micro", "--no-page", "check the admin console cable"]) == ""
-    for x in [x for x in e.gather()[1] if x["id"] and ("10.0.0.9" in x["what"] or "cable" in x["what"])]:
+    # Ben 2026-12-11: the agent steers the page; he signs in and approves. bc7b and 1def, refused; a sign-in or a device
+    # in his hands passes (with a note: the page part is the agent's); --only-human says why it's his, on the card
+    assert "drive the page yourself" in _refused(["--done-if", "ok", "--at", "micro", "1) Google Admin: create the group admin@x.city "
+                                                  "(members Ben, Mark). 2) Account Register sheet: fill the '?' cells. Then tell me"])
+    assert "--only-human" in _refused(["--done-if", "ok", "--at", "micro", "--link", "https://cast.google.com/publish",
+                                     "In the Cast console, tell me the Application ID of the receiver"])
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        assert _refused(["--done-if", "ok", "--at", "micro", "Unplug both TVs, then in the Cast console at https://cast.google.com "
+                         "note the receiver URL"]) == ""
+    assert "NOTE: the page part" in err.getvalue(), err.getvalue()
+    assert _refused(["--done-if", "ok", "--at", "micro", "--only-human", "the console has no sign-in an agent may use",
+                     "In the Cast console at https://cast.google.com/publish copy the receiver URL"]) == ""
+    x = next(x for x in e.gather()[1] if x["id"] and "copy the receiver" in x["what"])
+    assert "Why you: the console has no sign-in" in e.card(x, 1, 100), e.card(x, 1, 100)
+    for x in [x for x in e.gather()[1] if x["id"] and ("10.0.0.9" in x["what"] or "cable" in x["what"] or "Cast console" in x["what"])]:
         os.remove(os.path.join(e.DIR, x["id"] + ".json"))
     for x in [x for x in e.gather()[1] if x["id"] and "a.sh" in x["what"]]:
         assert x["done_if"] == "ok" and "Done if: ok" in e.card(x, 1, 100) and not x["_gone"], x
@@ -515,6 +530,46 @@ else:
         r = t.open_link(t.link_from(url + "?g", "work", js='await fill("css:#none", "x", 500)'), owner, "story 1.1", on="")
         assert "js failed" in r and "no field css:#none" in r, r
         assert t.link_valid({"url": "https://a", "js": ""}) and t.link_valid({"url": "https://a", "js": "1"}) is None
+        # wait (Ben 2026-12-11: "the agent steers, I only sign in and approve"): the look's errand closes itself once
+        # the page leaves the sign-in (a 2FA step still counts as signing in), and the agent hears it from the wait
+        tid = next(p["id"] for p in t.pages(port) if p["url"] == url)
+        with contextlib.redirect_stdout(io.StringIO()):
+            t.main(["look", tid[:8], "sign in"])
+        eid = next(x for x in json.load(open(t.FILE)) if x["id"] == tid)["look"]["errand"]
+        go = lambda path: t.ws_eval(port, tid, f"location.href = {json.dumps(url.rsplit('/', 1)[0] + path)}")
+        out = io.StringIO()
+        def waiter():
+            with contextlib.redirect_stdout(out):
+                t.wait(tid[:8], "work", None, 0.5)
+        w = threading.Thread(target=waiter); w.start()
+        time.sleep(2.5); go("/account/2fa"); time.sleep(3)
+        assert os.path.exists(os.path.join(t.errands.DIR, eid + ".json")) and w.is_alive(), "a 2FA page is still signing in"
+        go("/dashboard"); w.join(15)
+        assert "through: the tab is at" in out.getvalue() and "/dashboard" in out.getvalue(), out.getvalue()
+        assert not os.path.exists(os.path.join(t.errands.DIR, eid + ".json")), "the errand closed itself"
+        assert next(x for x in json.load(open(t.FILE)) if x["id"] == tid)["look"] is None, "the 👉 went"
+        assert d.history("errands")[-1].get("by") == "tabs wait"
+        # --until: the agent's own condition; and a human who closes the errand by hand ends the wait too
+        with contextlib.redirect_stdout(io.StringIO()):
+            t.main(["look", tid[:8], "approve"])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            t.wait(tid[:8], "work", "location.pathname === '/dashboard'", 0.2)
+        assert "through" in out.getvalue(), out.getvalue()
+        with contextlib.redirect_stdout(io.StringIO()):
+            t.main(["look", tid[:8], "approve"])
+        eid = next(x for x in json.load(open(t.FILE)) if x["id"] == tid)["look"]["errand"]
+        os.remove(os.path.join(t.errands.DIR, eid + ".json"))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            t.wait(tid[:8], "work", "false", 0.2)
+        assert "closed errand" in out.getvalue() and "by hand" in out.getvalue(), out.getvalue()
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                t.main(["look", tid[:8], "approve"])
+                t.wait(tid[:8], "work", "false", 0.05); raise AssertionError("no timeout")
+        except SystemExit as x:
+            assert "still waiting" in str(x), x
     finally:
         ch.kill(); srv.shutdown()
 # the relay (Ben 2026-12-10: micro's errands and questions on beast-arch, which can't ssh to micro)

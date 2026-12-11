@@ -8,14 +8,17 @@ decide is for your decisions, errands for your hands).
   errands again [--here]      the screen from the errand you closed last (p in the screen goes back too): reopen one
                               done or dropped by mistake
   errands list [--here]       the list as text, grouped by machine (what `errands` prints to a pipe or an agent)
-  errands add --at HOST --done-if TEXT [--why TEXT] [--task ID] [--from WHEN] [--again] [--no-page] [--link URL [--browser NAME] [--point "TEXT|LABEL"]... [--js CODE|@FILE]]... WHAT
+  errands add --at HOST --done-if TEXT [--why TEXT] [--task ID] [--from WHEN] [--again] [--no-page] [--only-human WHY] [--link URL [--browser NAME] [--point "TEXT|LABEL"]... [--js CODE|@FILE]]... WHAT
                               an agent: you must do WHAT at HOST (or said you will when you are there). First check
                               the machine's logs and state yourself: file only what a person must do or judge.
                               --done-if: what he sees when it worked ("the dock's lights go green"), so he can't
                               read a side remark as the task. Refused: an $OPS/*.sh it names that doesn't exist, a
                               near-copy of an open errand of yours (--again files it anyway), steps left out ("> ... >"),
                               and a web page (an admin, console, dashboard, web app, sheet) with no address: --link it
-                              (--no-page: none is involved). WHAT stands alone at that machine: which device or page,
+                              (--no-page: none is involved). Also refused: work on a page an agent can do once he is
+                              signed in (note, copy, compare, fill, create...) with nothing only he can give: drive it,
+                              and file the sign-in or approval with `tabs look` + `tabs wait`; --only-human WHY when an
+                              agent can't. WHAT stands alone at that machine: which device or page,
                               every step, what to tell you after. --link: the
                               page it happens on; the screen opens it in that browser when you choose it, the --point
                               targets marked by point-here ("css:SELECTOR|LABEL" for a selector), so no tab waits open.
@@ -37,6 +40,18 @@ from decide import relayed, relay_bundle, relay_op, browse, remember, history, H
 DIR = os.path.join(STATE_ROOT, "errands")
 WEB = re.compile(r"\b(admin|console|dashboard|web ?app|website|portal|spreadsheet|(?<!-)sheet|settings page|account page|web page)\b", re.I)
 URL = re.compile(r"https?://|\b\d+\.\d+\.\d+\.\d+\b|\b[\w-]+\.(com|org|net|io|dev|app|city|ai|co)\b")
+# Ben 2026-12-11: "i generally want the agent to steer as much as possible and me just to handle logins and approvals".
+# On a page, work an agent can do once he is signed in (read, note, copy, compare, fill, create) with nothing only he
+# can give (a sign-in, a payment, an approval, his own words or judgment, a device in his hands, a script he runs).
+DOABLE = re.compile(r"\b(note (its|the|down)|copy (the|its)|look up|find (the|its)|read off|compare|tell me (which|what|the|whether|if|its)|"
+                    r"a screenshot|fill (in )?(the|its)|(create|add|make) (the|a|an) (group|user|account|entry|record|row|token|key|"
+                    r"webhook|product|price|member)|check (that|whether|if|its|the)|turn (it )?on|switch (it )?(on|off)|set (the|its) )", re.I)
+HUMAN = re.compile(r"\b(sign(ed|ing)? ?in|log(ged)? ?in|2fa|mfa|password|passkey|captcha|identity|selfie|pay(ment)?|card|billing|"
+                   r"approve|send for signature|signature|terms|agree|unplug|plug|remote|phone|on the tv|play|feel|ugly|confusing|"
+                   r"awkward|your own|typed by you|yourself|in your name|judge|decide|run:?\s|\$OPS|ops @?[\w-]+)\b", re.I)
+STEER = ("drive the page yourself (browser-steering; `tabs use` for your tab) and file only what is his: a sign-in, an "
+         "approval, a payment (`tabs look TAB \"sign in\"`, then `tabs wait TAB` in the background: it returns when he is "
+         "through)")
 ELIDED = re.compile(r"(>|->)\s*(\.\.\.|…)\s*(>|->)")
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
 # Runs here or over ssh: this machine's errands and waiting scripts, as JSON.
@@ -138,6 +153,8 @@ def card(e, n, width):
     """One errand as text: its number and id, what to do (wrapped), what it unblocks, who filed it."""
     pad = " " * 11   # under the text, past "  1. c59c  "
     out = textwrap.wrap(e["what"], width, initial_indent=f"{n:>3}. {e['id'] or '----'}  ", subsequent_indent=pad)
+    if e.get("only_human"):
+        out += textwrap.wrap(e["only_human"], width, initial_indent=pad + "Why you: ", subsequent_indent=pad + "         ")
     if e.get("done_if"):
         out += textwrap.wrap(e["done_if"], width, initial_indent=pad + "Done if: ", subsequent_indent=pad + "         ")
     if e.get("why"):
@@ -271,6 +288,8 @@ def tui(scr, here=False, back=0):
             + (f", filed {when(e.get('added'))}" if when(e.get("added")) else ""), curses.A_BOLD)
         put("")
         put(e["what"])
+        if e.get("only_human"):
+            put("Why you: " + e["only_human"])
         if e.get("done_if"):
             put("Done if: " + e["done_if"])
         for g in e.get("_gone") or []:
@@ -454,13 +473,14 @@ def links_of(e):
 
 def add(args):
     at, why, what, task, frm, ls = None, "", [], None, None, []   # ls: [url, browser, points] per --link
-    done_if, again, no_page = None, False, False
+    done_if, again, no_page, only = None, False, False, None
     while args:
         a = args.pop(0)
         if a == "--at" and args: at = args.pop(0)
         elif a == "--done-if" and args: done_if = args.pop(0)
         elif a == "--again": again = True
         elif a == "--no-page": no_page = True
+        elif a == "--only-human" and args: only = args.pop(0)
         elif a == "--why" and args: why = args.pop(0)
         elif a == "--task" and args: task = args.pop(0)
         elif a == "--from" and args: frm = args.pop(0)
@@ -484,6 +504,14 @@ def add(args):
         # Ben 2026-12-10: "Web app review" with no address, "Tailscale admin", "TMDB API application": he had to ask where
         sys.exit("errands add: it happens on a web page but gives no address: --link URL (or the URL in the text). "
                  "--no-page if no page is involved after all")
+    on_page = ls or not no_page and (URL.search(what) or WEB.search(what + " " + why))
+    if on_page and not only and DOABLE.search(what):
+        if not HUMAN.search(what):   # calibrated on 61 errands: refuses bc7b (create a group, fill a sheet), 1def (read a console)
+            sys.exit(f'errands add: "{DOABLE.search(what).group(0).strip()}" on a page is work you can do: {STEER}. '
+                     'If you can\'t (no browser you may drive at that machine, or it needs his words or judgment): '
+                     '--only-human "why", shown on his card')
+        print(f"errands add: NOTE: the page part (\"{DOABLE.search(what).group(0).strip()}\") is yours: {STEER}",
+              file=sys.stderr)
     ns = {}
     exec(PROBE.split("ops = os.environ")[0], ns)
     if gone := ns["GONE"](what):   # 2026-12-08: an errand pointed at a script deleted 10 minutes before
@@ -498,6 +526,8 @@ def add(args):
                 sys.exit(f"errands add: your open errand {o['id']} asks nearly the same: \"{o['what']}\". Ben would "
                          f"answer it twice. Keep it, or `errands drop {o['id']}` and file this; --again files both")
     extra = {"task": task, "done_if": done_if} if task else {"done_if": done_if}
+    if only:
+        extra["only_human"] = only
     if frm:
         extra["from"] = from_time(frm) or sys.exit(f'errands add: --from {frm}: an ISO date or date and time '
                                                     '("2026-12-09" or "2026-12-09 09:00")')

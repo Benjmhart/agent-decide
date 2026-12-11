@@ -10,6 +10,13 @@
   tabs open [--browser NAME] [--task ID] [--for TEXT] URL   open a tab and claim it; prints its id
   tabs claim TAB [--browser NAME] [--task ID] [--for TEXT]  an agent: an open tab is yours (TAB may be part of its URL)
   tabs look TAB REASON             an agent: point the human at it (👉 here, and an errand at this machine)
+  tabs wait TAB [--until JS] [--minutes N]
+                                   an agent, after `tabs look`: block until the human is through (run it in the
+                                   background): the page leaves the one it was on for one that is no sign-in, 2FA or
+                                   challenge page, or JS (run in the tab) is truthy. Then the look's errand closes by
+                                   itself, the 👉 goes, and it prints where the tab is. Exit 1 after N minutes (30) with
+                                   the errand still open, 2 when the tab is closed; 0 also when the human closes the
+                                   errand by hand.
   tabs front TAB                   bring it to the front of its browser
   tabs keep TAB                    still needed: idle time starts again, a sweep's question is answered
   tabs close TAB                   close it.   tabs release TAB: forget its owner; the tab stays, yours now
@@ -465,6 +472,45 @@ def forget(st, e):
             os.remove(os.path.join(errands.DIR, e["look"]["errand"] + ".json"))
 
 
+SIGNIN = re.compile(r"log-?in|sign-?in|sign_?on|/auth\b|/oauth|/sso\b|/saml|2fa|mfa|/verify|/challenge|/identifier|"
+                    r"accounts\.google\.|login\.microsoftonline|/session\b|captcha", re.I)
+
+
+def wait(arg, browser, until, minutes):
+    """tabs wait: poll the tab (no lock held) until the human is through; see the docstring."""
+    with state(save=False) as (bs, live, st):
+        b, p = find(arg, live, browser)
+        e = owned(st, b, p)
+        port, tid, base = bs[b][0], p["id"], p["url"].split("#")[0]
+        eid = (e.get("look") or {}).get("errand")
+    path = eid and os.path.join(errands.DIR, eid + ".json")
+    end = time.time() + 60 * minutes
+    while time.time() < end:
+        ps = pages(port)
+        t = next((x for x in ps or [] if x["id"] == tid), None)
+        if ps is not None and not t:
+            print(f"tabs wait: the tab was closed (was at {base})")
+            sys.exit(2)
+        if path and not os.path.exists(path):
+            return print(f"the human closed errand {eid} by hand; the tab is at {t['url'] if t else base}")
+        url = (t or {}).get("url", base).split("#")[0]
+        try:
+            ok = bool(ws_eval(port, tid, until)) if until else url != base and not SIGNIN.search(url)
+        except (OSError, ValueError):
+            ok = False   # mid-navigation, or the condition throws until the page is there
+        if ok:
+            if path:
+                with contextlib.suppress(OSError):
+                    e_ = json.load(open(path, encoding="utf-8"))
+                    os.remove(path)
+                    errands.remember("errands", {"errand": e_, "closed": "done", "by": "tabs wait"})
+            with contextlib.suppress(Exception, SystemExit):
+                unflag(b, tid, base)
+            return print(f"through: the tab is at {url}" + (f" (errand {eid} closed)" if eid else ""))
+        time.sleep(2)
+    sys.exit(f"tabs wait: still waiting after {minutes} min; errand {eid or '(none)'} stays open")
+
+
 def label(machine, ms):
     """decide's key for a machine name: "" here, None when the machines list doesn't know it."""
     return "" if machine == HOST else next((k for k, v in ms().items() if v[0] == machine), None)
@@ -564,6 +610,7 @@ def main(a):
             return v
         return default
     browser, days, task, purpose = opt("--browser"), opt("--days", "3"), opt("--task"), opt("--for")
+    until, mins = opt("--until"), opt("--minutes", "30")
     dry = "--dry-run" in a
     a = [x for x in a if x != "--dry-run"]
     cmd = a[0] if a else "list"
@@ -604,6 +651,8 @@ def main(a):
                 forget(st, e)
                 print(f"closed '{e['title']}' in {e['browser']}")
         return print(f"task {task}: {len(ts)} tab(s) closed")
+    if cmd == "wait" and len(a) == 2:
+        return wait(a[1], browser, until, float(mins))
     if cmd == "front" and len(a) == 2:
         with state(save=False) as (bs, live, st):
             b, p = find(a[1], live)

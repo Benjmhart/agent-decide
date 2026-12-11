@@ -67,10 +67,10 @@ errands               # you, at a terminal: each errand in turn, this machine's 
 errands list          # the same as text (what an agent or a pipe gets from `errands`)
 errands done 67fb [NOTE]   # from the command line too: removes it and tells the agent
 errands drop 67fb     # no longer needed; nobody is told
-errands add --at beast --why "story 4.2: the deploy token" --task "story 4.2" --done-if "the token is in your chat" \
-  --link https://github.com/settings/tokens/new --browser personal \
-  --point "Generate token|click when the scopes are ticked" --point "css:#token_scopes|tick repo and workflow" \
-  "make a token with repo + workflow scopes and paste it to me"   # the page waits for you, not in a tab
+errands add --at beast --why "story 4.2: CI minutes" --task "story 4.2" --done-if "the page shows the card ending 4242" \
+  --link https://github.com/settings/billing/payment_information --browser personal \
+  --point "Add payment method|add the company card here" \
+  "add the company card (Visa ending 4242) as GitHub's payment method"   # the page waits for you, not in a tab
 ```
 
 **Links.** An errand (or a decision) can carry the page it happens on instead of a tab the agent opened in advance
@@ -114,6 +114,11 @@ note goes into its `.log`.
 **Checks on `errands add`.** `--done-if` is required: what you see when it worked, so a side remark is never read as
 the task. An errand naming an `$OPS/*.sh` that doesn't exist is refused (and one whose script is deleted later shows
 ⚠ with stale first). A near-copy of the same agent's open errand at the same machine is refused unless `--again`, and so are steps left out (`> ... >`) and a web page (an admin, console, dashboard, web app, sheet) with no address: `--link` it, or `--no-page` when none is involved.
+So is work on a page that the agent can do itself once you are signed in (note, copy, compare, fill, create a group,
+a token, a webhook...) when nothing in it is yours to give (a sign-in, a payment, an approval, your own words or
+judgment, a device in your hands): the agent drives the page and files only your part (`tabs look`, `tabs wait`
+below), or says why it can't with `--only-human "why"`, shown on the card as **Why you**. When an errand mixes the two,
+it is filed with a note to the agent that the page part is its own.
 
 ## tabs: which tab an agent needs you on
 
@@ -129,6 +134,7 @@ tabs use --browser NAME --task "story 3.2" --for "sign-in" URL
 tabs open [--browser NAME] [--task ID] [--for TEXT] URL    # open a tab and claim it (the first browser by default)
 tabs claim TAB [--task ID] [--for TEXT]                    # an open tab is mine (TAB may be part of its URL)
 tabs look TAB "sign in, then tell me"   # an agent: 👉 in the list, and an errand at this machine
+tabs wait TAB [--until JS] [--minutes N] # an agent, after look: returns when you are through (below)
 tabs front TAB                    # bring it to the front
 tabs keep TAB                     # still needed (answers the sweep's question)
 tabs close TAB                    # close it;  tabs release TAB: forget the owner, the tab stays, yours now
@@ -145,6 +151,14 @@ machine and repo.
 TAB is a number from `tabs` (from that run's list; a new tab shifts them) or the tab's id, its first 4+ characters.
 The errand `tabs look` files offers **bring the tab to the front** (`f`) on the errands screen, and done on it
 takes the 👉 away.
+
+**You sign in, the agent carries on.** The agent drives its own tab; when it reaches a sign-in, a 2FA prompt or a
+click that is yours (pay, approve, send), it marks the spot with point-here, runs `tabs look TAB "sign in as ..."`
+and then `tabs wait TAB` in the background. You do your part in that tab and walk away: once the page leaves the
+one it was on for one that is no sign-in, 2FA or challenge page (or the agent's own `--until JS` condition holds in
+the tab), the errand closes by itself, the 👉 goes, and the wait returns to the agent with where the tab is, so it
+carries on without you marking anything done. Closing the errand by hand ends the wait too. Exit 1 after
+`--minutes` (30) with the errand still open; 2 when the tab was closed.
 
 **Browsers** come from `~/.config/decide/browsers`, one `name port [sentinel title]` per line (`#` comments), the
 first one the default:
@@ -192,7 +206,8 @@ player keeping the screen awake, e.g. mpv without `--stop-screensaver=no`) makes
 
 The three tools are one workflow for an agent that needs its human: a **decision** goes to `decide ask` (and is
 written out in the agent's reply too); something only the human's **hands** can do at a machine goes to `errands
-add`, with `--link` when it happens on a web page (opened and marked only when the human gets to it); **browser** work starts with `tabs check` (the right profile), gets a tab per work task with `tabs use`, points
+add`, with `--link` when it happens on a web page (opened and marked only when the human gets to it); **browser** work is the agent's own,
+the human only signing in and approving (`tabs look` + `tabs wait`); it starts with `tabs check` (the right profile), gets a tab per work task with `tabs use`, points
 at the spot on the page with [point-here](https://github.com/Benjmhart/point-here) (a separate plugin), sends the
 human there with `tabs look` (which files the errand), and ends with `tabs close --task`. The human answers from
 `decide` and `errands`.
