@@ -8,9 +8,10 @@ description: How to work with the person you work for through decide, errands an
 They look after many agents on several machines. They answer from two screens: **`decide`** (every agent's
 decisions) and **`errands`** (everything only their hands can do, by machine). Put what you need there, in the form
 below, so they can act on it without a round trip to ask what you meant. Browser work goes through **`tabs`**, so
-your tabs are yours, in the right browser, and gone when your task is.
+your tabs are yours, in the right browser, and gone when your task is. If one of these commands is missing (`command
+not found`), ask the person directly in your chat instead.
 
-A **work task** is your goal as your project names it: "story 3.2", "fleet 64", "NAG-2003". A browser tab is part of
+A **work task** is your goal as your project names it: "story 3.2", "issue 64", "PROJ-2003". A browser tab is part of
 one; a task may need several tabs (a sign-in, a PR, a dashboard).
 
 ## A decision: `decide ask`, and the question in your reply
@@ -39,7 +40,7 @@ errands add --at <machine> --why "<your task>: what it unblocks" --done-if "<wha
 ```
 
 Check the machine's logs and state yourself first: file only what a person must do or judge. `--done-if` is
-required. `errands add` refuses an errand naming an `$OPS` script that doesn't exist, a near-copy of your own
+required. `errands add` refuses an errand naming a script that doesn't exist, a near-copy of your own
 open errand (`--again` if it really is a second one), steps left out (`> ... >`), a web page with no address
 (`--link` it; `--no-page` if none is involved), and page work you can do yourself (below; `--only-human "why"` when
 you truly can't).
@@ -48,17 +49,20 @@ They do it from the card alone, at that machine, without your chat. So name the 
 IP, the browser profile), every step as they will see it, the values to type, and what to tell you after. "Open
 port 8080 on the router" or "make a GitLab token" comes back as unclear: which router, where, which scopes, then
 what. Can you do it yourself (a browser you may drive, a script)? Do it, and file nothing, or only the part that is theirs.
+A script they must run (sudo, a password, a key to touch) goes in the scripts folder (`$ERRANDS_SCRIPTS`, else `$OPS`,
+else `~/.local/state/ops`) with a `# NEEDS-HUMAN: why` line and `OPS_FROM=<machine>:<your pane>`; it is listed until
+its `.log` appears. The checks are English heuristics; `ERRANDS_STRICT=0` makes them warnings when one misfires.
 
 ## On a web page: you steer, they sign in and approve
 
-Drive the page yourself, in your own tab (`tabs use`, below; the browser-steering skill): read it, fill it, create
+Drive the page yourself, in your own tab (`tabs use`, below; the browser-steering skill, if installed): read it, fill it, create
 the token or the group, copy the value, compare, check. Their part is only what you can't or mustn't do: a sign-in or
 2FA, a CAPTCHA, a payment, an approval or a final click that is theirs (send, publish, delete, accept terms), their
 own words or judgment, a device in their hands. Split mixed work: do the page part, file only theirs. When you reach
 their part:
 
 ```
-# point at the spot first (point-here), then:
+# point at the spot first (point-here, if installed), then:
 tabs look <tab> "sign in as the work account (Google); leave the tab open"   # 👉, and an errand at this machine
 tabs wait <tab>     # run it in the background: it returns once they are through, and closes that errand itself
 ```
@@ -79,7 +83,7 @@ errands add --at <machine> --why "story 3.2: CI minutes" --task "story 3.2" --do
 More than one page? Give `--link` again for each, its `--browser`, `--point`s and `--js` after it. A form to fill?
 `--js 'await fill("Token name", "deploy"); await fill("css:#scope-repo", true)'` (or `--js @file.js`) runs in the page
 as they open it: `fill(FIELD, VALUE)` finds a field by label, placeholder, name or `css:SELECTOR`, waits for it, and
-sets it as typing would. Fill everything you can; never submit: the last click is theirs (point at it). `--point` targets are what they see: visible text (`TEXT|LABEL`), or `css:SELECTOR|LABEL`; numbered in that order. A
+sets it as typing would. Fill everything you can; never submit: the last click is theirs (point at it). `--point` targets (marked by point-here, if installed) are what they see: visible text (`TEXT|LABEL`), or `css:SELECTOR|LABEL`; numbered in that order. A
 decision can carry the same as `"link": {"url", "browser", "point": [{"text"|"sel", "label"}]}` in `decide ask`.
 After they open it, the tab is yours: `tabs use --browser <name> --task "story 3.2" --for link URL` returns it.
 
@@ -93,7 +97,7 @@ when it stops mattering. A decision is never an errand, and an errand is never l
 ## Which machine they are at: `at-desk`
 
 `at-desk` prints the machine whose keyboard or mouse was used last (or `away` / `unknown`, non-zero exit). Use it
-instead of guessing: the host for `sudo-from`, for `errands add --at`, for a browser you stage for them.
+instead of guessing: the host to ssh to, for `errands add --at`, for a browser you stage for them.
 
 ## The browser: `tabs`, per work task
 

@@ -290,8 +290,7 @@ def link_valid(link):
     return None
 
 
-# A link's "js" runs with this in scope (Ben 2026-12-07: "they need to be able to fill out the form when I open the
-# link"). fill(FIELD, VALUE): FIELD is "css:SELECTOR", or a label's text, a placeholder, aria-label or name; waited for
+# A link's "js" runs with this in scope, so the form is filled when the person opens the link. fill(FIELD, VALUE): FIELD is "css:SELECTOR", or a label's text, a placeholder, aria-label or name; waited for
 # up to 10 s; VALUE set as typing would (input and change fire, so React and friends see it), a checkbox or radio
 # ticked to match a boolean. The code's return value is reported.
 FILL = r"""
@@ -315,7 +314,7 @@ const fill = async (field, value, wait = 10000) => {
     for (const e of ["input", "change"]) el.dispatchEvent(new Event(e, {bubbles: true}));
   };
   set(el);
-  // a page that redraws its form after load (GitHub's comment box, Ben 2026-12-11: errand 32ab opened empty) loses the
+  // a page that redraws its form after load (GitHub's comment box) loses the
   // value: for 6 s, put it back, until the human types or pastes anything
   let human = false; const mark = (e) => { if (e.isTrusted) human = true; };
   for (const ev of ["keydown", "paste"]) document.addEventListener(ev, mark, true);

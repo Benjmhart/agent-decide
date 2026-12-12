@@ -8,7 +8,7 @@ from one screen, the way Claude Code asks its own questions:
 (Made-up agents in a throwaway herdr.) A card as text:
 
 ```
-[3.2] boss fight  ·  dungeon-smash on beast-arch
+[3.2] boss fight  ·  game on desk
 Story 3.2 can ship now at a steady 60 fps with simpler particles. Holding it for the full particle effect delays it.
 
 [3.2 boss]
@@ -50,7 +50,7 @@ decide reads no screen and runs no model. It shows only question files the agent
 ## Answers
 
 An open AskUserQuestion is answered with the keys you would press in it. Any other question gets your answer as a
-prompt (`[decide] Ben's answer (3.2): ...`). The file is read again just before sending, and a question that changed
+prompt (`[decide] The user's answer (3.2): ...`). The file is read again just before sending, and a question that changed
 or went is not answered. The file is removed once the answer is sent, and decide prints what it sent to whom.
 Sending and looking for new questions run in the background, so the next card comes up at once. After the last
 answer decide stays open 8 s for a follow-up question, and `q` quits at any time.
@@ -61,13 +61,13 @@ decide is for your decisions; `errands` is for your hands: a token to make in yo
 plug in, a YubiKey to touch, something you said you would do "when I'm at the desktop".
 
 ```
-errands add --at micro --why "unblocks the deploy (story 4.2)" --done-if "enroll.sh ends with ok" \
+errands add --at server --why "unblocks the deploy (story 4.2)" --done-if "enroll.sh ends with ok" \
   "plug in the YubiKey and run ops/enroll.sh"   # an agent
 errands               # you, at a terminal: each errand in turn, this machine's first (--here: only those)
 errands list          # the same as text (what an agent or a pipe gets from `errands`)
 errands done 67fb [NOTE]   # from the command line too: removes it and tells the agent
 errands drop 67fb     # no longer needed; nobody is told
-errands add --at beast --why "story 4.2: CI minutes" --task "story 4.2" --done-if "the page shows the card ending 4242" \
+errands add --at desk --why "story 4.2: CI minutes" --task "story 4.2" --done-if "the page shows the card ending 4242" \
   --link https://github.com/settings/billing/payment_information --browser personal \
   --point "Add payment method|add the company card here" \
   "add the company card (Visa ending 4242) as GitHub's payment method"   # the page waits for you, not in a tab
@@ -76,7 +76,7 @@ errands add --at beast --why "story 4.2: CI minutes" --task "story 4.2" --done-i
 **Links.** An errand (or a decision) can carry the page it happens on instead of a tab the agent opened in advance
 and left. Nothing opens until you choose **open the page** (`l`) on the errands or decide screen: then it opens in the
 named browser (its sentinel checked), comes to the front, and once it has loaded the `--point` targets are boxed and
-numbered by [point-here](https://github.com/Benjmhart/point-here) (`TEXT|LABEL` by visible text, `css:SELECTOR|LABEL`
+numbered by [point-here](https://github.com/Benjmhart/point-here) (if installed; `TEXT|LABEL` by visible text, `css:SELECTOR|LABEL`
 by selector; tried again for 15 s for pages that draw late). **Filled in for you:** `--js CODE` (or `--js @file.js`) runs
 the agent's code in the page as it opens, before the marks, with `fill(FIELD, VALUE)` in scope: FIELD a label's text,
 a placeholder, aria-label or name, or `css:SELECTOR`, waited for up to 10 s; the value is set as typing would set it
@@ -102,9 +102,22 @@ background and move on to the next errand. `Tab` lists every open errand, one li
 (`errands again` starts there): one done or dropped by mistake can be **reopened**, filed again as it was, its agent
 told when it had heard "done".
 
-One file per errand in `~/.local/state/errands/` on the filing agent's machine. It also lists scripts waiting for
-you to run: each `*.sh` in `$ERRANDS_SCRIPTS` (default `$OPS`) with a `# NEEDS-BEN: why` line and no `.log` beside
-it yet. A script you won't run: **won't run** (`w`) writes its `.log` as skipped (with your reason, if you give one),
+One file per errand in `~/.local/state/errands/` on the filing agent's machine.
+
+**Scripts waiting for you.** errands also lists a folder of scripts waiting for you to run: `$ERRANDS_SCRIPTS`, else
+`$OPS`, else `~/.local/state/ops`. An agent that needs you to run something (sudo, a password, a key to touch) writes
+a script there:
+
+```sh
+#!/bin/sh
+# NEEDS-HUMAN: sudo, to format the backup disk
+OPS_FROM=desk:w2:p1   # optional: the agent to tell how it went (MACHINE:PANE, a herdr or tmux pane id, or a repo name)
+exec > "${0%.sh}.log" 2>&1   # when it runs, a .log beside it takes it off the list
+...
+```
+
+It is listed while it has a `# NEEDS-HUMAN:` line and no `.log` beside it. A script
+you won't run: **won't run** (`w`) writes its `.log` as skipped (with your reason, if you give one),
 which takes it off the list, and tells the agent named in its `OPS_FROM=` line. One you ran where its log didn't
 land (another shell, another machine): **ran it** (`d`) does the same with a log that says you ran it, and how it
 went. A script card has an errand's other choices too, sent to its `OPS_FROM` agent: stale, unclear, a message ("it
@@ -112,13 +125,15 @@ asked for a password I don't have"), drop, open its chat. A script with no `OPS_
 note goes into its `.log`.
 
 **Checks on `errands add`.** `--done-if` is required: what you see when it worked, so a side remark is never read as
-the task. An errand naming an `$OPS/*.sh` that doesn't exist is refused (and one whose script is deleted later shows
+the task. An errand naming a script (`*.sh`) that doesn't exist is refused (and one whose script is deleted later shows
 ⚠ with stale first). A near-copy of the same agent's open errand at the same machine is refused unless `--again`, and so are steps left out (`> ... >`) and a web page (an admin, console, dashboard, web app, sheet) with no address: `--link` it, or `--no-page` when none is involved.
 So is work on a page that the agent can do itself once you are signed in (note, copy, compare, fill, create a group,
 a token, a webhook...) when nothing in it is yours to give (a sign-in, a payment, an approval, your own words or
 judgment, a device in your hands): the agent drives the page and files only your part (`tabs look`, `tabs wait`
 below), or says why it can't with `--only-human "why"`, shown on the card as **Why you**. When an errand mixes the two,
-it is filed with a note to the agent that the page part is its own.
+it is filed with a note to the agent that the page part is its own. These checks are English-language heuristics
+(word lists, not understanding): to relax them, set `ERRANDS_STRICT=0` and each refusal prints `warning: ...` and the
+errand is filed anyway.
 
 ## tabs: which tab an agent needs you on
 
@@ -142,7 +157,7 @@ tabs close --task "story 3.2"     # the task is done: close all of this agent's 
 tabs sweep [--dry-run] [--days N] # tidy up (below)
 ```
 
-**Tasks.** An agent's tabs belong to its work task, the goal as its project names it ("story 3.2", "fleet 64").
+**Tasks.** An agent's tabs belong to its work task, the goal as its project names it ("story 3.2", "issue 64").
 One task may need several tabs, told apart by `--for` (what the tab is for within it: "sign-in", "the PR").
 `tabs use` is the way to get one: it returns the agent's tab for that task and purpose (or, without a purpose match,
 the task's tab at that URL) without navigating it, and opens one only when there is none. "This agent" is its pane,
@@ -192,7 +207,7 @@ not on the tab's title in the browser.
 ## at-desk: which machine you are at
 
 ```
-at-desk            # carbon       (or "away", exit 1: nothing used for 10 min; "unknown", exit 2: none can tell)
+at-desk            # laptop       (or "away", exit 1: nothing used for 10 min; "unknown", exit 2: none can tell)
 at-desk --all      # each machine and how long since its last keyboard or mouse input
 h=$(at-desk) && ssh "$h" ...      # a script or agent acts where you sit: sudo there, stage a browser there
 ```
@@ -233,7 +248,7 @@ decide asks the connectors (herdr knows its machines), and without those it look
 errand files are read over ssh.
 
 **A machine you can't ssh to** (one kept outbound-only) can relay instead: on it, `decide relay install DESK` runs
-`decide relay DESK` every minute (a systemd user timer). Each round it collects what you did on DESK with its
+`decide relay DESK` every minute (a systemd user timer; without systemd it prints a crontab line to add instead). Each round it collects what you did on DESK with its
 questions, errands and waiting scripts, and applies it. Then it pushes a fresh snapshot of them, with its agents'
 states, to DESK's `~/.local/state/relay/`. decide and errands on DESK show that machine like any other. Your answers
 and notes go into an outbox there and reach its agents within a minute, marked `(relayed from DESK)`. Only the relaying machine
@@ -265,20 +280,27 @@ ln -s "$PWD"/agent-decide/connectors/decide-connector-* ~/.local/bin/   # or onl
 decide hooks      # optional: AskUserQuestion questions too (Claude Code sessions pick it up when they restart)
 ```
 
-Agents need `decide` on their PATH. Tell them when to use it, e.g. in your global CLAUDE.md: "When you need my
+What needs what: decide, errands and the relay run on Linux and other Unix-like systems with Python 3.10+ and ssh; the relay's timer
+needs systemd or cron. Agents are reached through a connector:
+
+- **herdr**: everything. Agent state (a selector question shows only while the agent waits on it), machines found
+  without a machines file, `o` on another machine (with herdr-queues), and prose questions noticed (with
+  herdr-queues' ❓).
+- **tmux**: questions, answers, errands and their prompts to agents, `o` on this machine. No agent state (a question
+  shows until answered), no prose-question nudge, machines only from `~/.config/decide/machines`.
+- tabs needs a Chromium browser with a debug port; at-desk needs X and `xprintidle`; neither needs a connector.
+
+Agents need `decide` on their PATH (and `errands`, `tabs`, `at-desk` if you use them; an agent that finds one
+missing asks you in its chat instead). Tell them when to use it, e.g. in your global CLAUDE.md: "When you need my
 decision, write it with `decide ask` (see `decide schema`), write the same question out in full in your reply, and
 end your turn." `decide ask` also tells the agent to write the question out in its reply, so you can answer
 either way without spending a turn asking what it wants.
 
-Standard library Python 3. `python3 test_decide.py` runs the tests (decide's, errands' and tabs'). MIT.
+Standard library only, Python 3.10+. `python3 test_decide.py` runs the tests (decide's, errands' and tabs'). MIT.
 
-## More tools
+## Related
 
-- [herdr-queues](https://github.com/Benjmhart/herdr-queues): the sidebar and popup that sort every agent into what needs you now
-- [herdr-inandout](https://github.com/Benjmhart/herdr-inandout): back and forward through the herdr workspaces you visited, like a browser
-- [herdr-machine-icons](https://github.com/Benjmhart/herdr-machine-icons): one icon per pane for the machine it runs on
-- [agent-upgrade](https://github.com/Benjmhart/agent-upgrade): restarts your Claude Code agents onto a new version without losing work
-- [agent-refresh](https://github.com/Benjmhart/agent-refresh): an agent low on context saves its handoff, gets a fresh context, and carries on
-- [agent-next](https://github.com/Benjmhart/agent-next): what every agent means to do next, on one screen: start a job, message it or ask it
-- [point-here](https://github.com/Benjmhart/point-here): Claude in Chrome points at what you must click, instead of describing it
-- [browser-steering](https://github.com/Benjmhart/browser-steering): your agent drives a browser faster, more accurately and on far fewer tokens
+[herdr-queues](https://github.com/Benjmhart/herdr-queues), [point-here](https://github.com/Benjmhart/point-here),
+[browser-steering](https://github.com/Benjmhart/browser-steering), [agent-upgrade](https://github.com/Benjmhart/agent-upgrade),
+[agent-refresh](https://github.com/Benjmhart/agent-refresh), [agent-next](https://github.com/Benjmhart/agent-next),
+[herdr-inandout](https://github.com/Benjmhart/herdr-inandout), [herdr-machine-icons](https://github.com/Benjmhart/herdr-machine-icons).

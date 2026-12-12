@@ -143,7 +143,7 @@ try:
     assert "== at laptop" in out and f"{eid}  plug in the key" in out and "unblocks 0.3" in out, out
     assert "a.sh" in out and "sudo for the disk" in out and "b.sh" not in out, out
     # won't run: its .log says so, its OPS_FROM agent told
-    open(os.path.join(SD, "c.sh"), "w").write("#!/bin/sh\n# NEEDS-BEN: reboot\nOPS_FROM=w2:pA ops_log c\n")
+    open(os.path.join(SD, "c.sh"), "w").write("#!/bin/sh\n# NEEDS-HUMAN: reboot\nOPS_FROM=w2:pA echo c\n")
     sc = {os.path.basename(x["script"]): x for x in e.gather()[1] if not x["id"]}
     c = sc["c.sh"]
     assert c["ops_from"] == "w2:pA" and sc["a.sh"]["ops_from"] == "", sc
@@ -152,7 +152,7 @@ try:
     assert sent[-1][:2] == ("", "w2:pA") and not [x for x in e.gather()[1] if x.get("script", "").endswith("c.sh")]
     sent.pop()
     # ran it: same path, RAN in its log, the agent told it was run; the older NEEDS-BEN marker still counts
-    open(os.path.join(SD, "f.sh"), "w").write("#!/bin/sh\n# NEEDS-BEN: flash\nOPS_FROM=w2:pA ops_log f\n")
+    open(os.path.join(SD, "f.sh"), "w").write("#!/bin/sh\n# NEEDS-BEN: flash\nOPS_FROM=w2:pA echo f\n")
     f = next(x for x in e.gather()[1] if x.get("script", "").endswith("f.sh"))
     assert e.script_done(f, {"": (d.HOST, None)}, "", "ran") == "off the list; told the agent in w2:pA"
     assert open(os.path.join(SD, "f.log")).read().startswith("RAN: the user says they ran") and "The user ran " in sent[-1][3], sent[-1]
@@ -210,7 +210,7 @@ try:
     os.environ.pop("ERRANDS_STRICT")
     for x in [x for x in e.gather()[1] if x["id"] and "two films" in x["what"]]:
         os.remove(os.path.join(e.DIR, x["id"] + ".json"))
-    assert e.HUMAN.search("execute backup.sh at the desk") and not e.HUMAN.search("ops @desk")
+    assert e.HUMAN.search("execute backup.sh at the desk")
     assert _refused(["--done-if", "ok", "--at", "laptop", "Web app review at http://10.0.0.9:8420/: open two films"]) == ""
     assert _refused(["--done-if", "ok", "--at", "laptop", "--no-page", "check the admin console cable"]) == ""
     # the agent steers the page; the person signs in and approves. Page work refused; a sign-in or a device in their

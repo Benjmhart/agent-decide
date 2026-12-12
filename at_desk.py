@@ -2,7 +2,7 @@
 """at-desk: which machine the human is at: the one whose keyboard or mouse was used last.
 
   at-desk          that machine's name; "away" (exit 1) when none was used in the last 10 minutes, "unknown" (exit 2)
-                   when none can tell. For scripts: `h=$(at-desk) && sudo-from "$h"`.
+                   when none can tell. For scripts: `h=$(at-desk) && ssh "$h" ...`.
   at-desk --all    each machine and how long since its last input ("?" when it can't tell)
 
 Asks every machine decide knows (~/.config/decide/machines, else the connectors') at once: `xprintidle` here and over
