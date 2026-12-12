@@ -633,4 +633,22 @@ if d.curses:
     assert d.key(Scr(["d", "o", "n", "e", "\n", "x"])) is None and d.key(Scr(["d", None])) == "d"
     assert d.prompt(Scr(["h", None, "a", "b\nc", None, "\n", None]), "> ") == "hab c"
     assert d.browse(Scr(["\t"]), "t", ["a"]) is None and d.browse(Scr([]), "t", []) is None
+    # o opens the agent's chat and the card comes round again after the others, unanswered (Ben 2026-12-11: "i opened
+    # the agents chat and i think it discarded some decisions")
+    class Slow(Scr):
+        def get_wch(s):   # a pause between keys, so none reads as a paste; keys used up: q, so it never hangs
+            s.gap = not getattr(s, "gap", False)
+            if s.gap:
+                time.sleep(0.05); raise d.curses.error()
+            return s.keys.pop(0) if s.keys else "q"
+    card = lambda p: ({"machine": "", "pane_id": p, "workspace": p, "host": "h", "via": "fake"},
+                      {"id": p, "task": {"id": p, "title": p}, "context": "c", "questions": [{"header": "h", "question": "q?",
+                       "options": [{"label": "x", "description": "x", "recommended": True}, {"label": "y", "description": "y"}]}]}, "")
+    old = d.decide_pending, d.jump
+    jumped, d.decide_pending, d.jump = [], (lambda ms, asked: [card("A"), card("B")]), (lambda m, p, via="herdr": jumped.append(p) or "")
+    Slow.keypad = lambda s, _: None
+    d.curses.use_default_colors = lambda: None
+    log = d.decide_ui(Slow(["o", "s", "o", "q"]), {"": ("h", None)})
+    d.decide_pending, d.jump = old
+    assert jumped == ["A", "A"], (jumped, log)
 print("ok")

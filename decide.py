@@ -766,6 +766,9 @@ def decide_ui(scr, ms, back=0):
     scr.keypad(True)
     scr.timeout(1000)
     asked, log, seen = set(), [], set()
+    # opened with o: the card comes round again after the others, still unanswered (Ben 2026-12-11: "i opened the
+    # agents chat and i think it discarded some decisions": an opened card was gone from the run, and p never had it)
+    reopen = set()
     lock, S = threading.Lock(), {"cards": [], "restating": {}, "polls": 0, "sending": 0, "quiet": time.time(), "run": True}
     ident = lambda a, d, note: (a["machine"], a["pane_id"], d and d.get("id"), note)
     who_of = lambda a: f"{a['workspace']} on {a['host']}"
@@ -811,7 +814,7 @@ def decide_ui(scr, ms, back=0):
     def nxt():
         with lock:
             todo = [c for c in S["cards"] if ident(*c) not in seen]
-        return todo
+            return todo or [c for c in S["cards"] if ident(*c) in reopen]
 
     def status():
         with lock:
@@ -963,6 +966,7 @@ def decide_ui(scr, ms, back=0):
                 todo.sort(key=lambda c: ident(*c) != front)
                 a, d, note = todo[0]
                 seen.add(ident(a, d, note))
+                reopen.discard(ident(a, d, note))
             who = who_of(a)
             if not d:
                 r = ask([(who, curses.A_BOLD)], [note], [("open", "↗ Open the agent's chat"), ("skip", "Skip")],
@@ -979,7 +983,9 @@ def decide_ui(scr, ms, back=0):
                     seen.discard(front)
                     continue
                 said = jump(a["machine"], a["pane_id"], a["via"]) if r[0] == "open" else ""
-                log.append(f"{who}: " + {"open": "opened", "skip": "skipped", "gone": "no longer waiting"}[r[0]]
+                if r[0] == "open":
+                    reopen.add(ident(a, d, note))
+                log.append(f"{who}: " + {"open": "opened (it comes round again)", "skip": "skipped", "gone": "no longer waiting"}[r[0]]
                            + (f" ({said})" if said else ""))
                 continue
             t = d.get("task") or {}
@@ -1032,10 +1038,12 @@ def decide_ui(scr, ms, back=0):
                     break
                 if r[0] in ("open", "skip", "gone"):
                     said = jump(a["machine"], a["pane_id"], a["via"]) if r[0] == "open" else ""
+                    if r[0] == "open" and not prev:
+                        reopen.add(ident(a, d, note))
                     if prev:
                         pos -= 1 if r[0] == "skip" else 0
                     else:
-                        log.append(f"{who}: " + {"open": "opened", "skip": "skipped", "gone": "question withdrawn"}[r[0]]
+                        log.append(f"{who}: " + {"open": "opened (it comes round again)", "skip": "skipped", "gone": "question withdrawn"}[r[0]]
                                    + (f" ({said})" if said else ""))
                         if r[0] == "skip":
                             runs.append({"skip": ident(a, d, note), "agent": a, "card": d, "at_time": time.time()})
