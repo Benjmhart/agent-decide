@@ -607,7 +607,8 @@ def script_done(e, ms, note="", kind="skipped"):
         return "off the list" + ("" if kind == "dropped" else "; no OPS_FROM: the note is in its log")
     if e.get("_am") is None:
         return f"off the list; its agent is on {a['machine']}, which isn't reachable from here"
-    submit(e["_am"], a["pane"], via="herdr", ms=ms, text=f"[ops] Ben {'ran' if kind == 'ran' else "won't run"} {s}"
+    did = "ran" if kind == "ran" else "won't run"   # outside the f-string: a quote of the other kind in one needs 3.12
+    submit(e["_am"], a["pane"], via="herdr", ms=ms, text=f"[ops] Ben {did} {s}"
            + (f": {note}" if note else "") + f". Its log says so: {log}")
     return f"off the list; told the agent in {a['pane']}"
 
