@@ -133,7 +133,7 @@ e.machines, e.submit = (lambda: {"": (d.HOST, None)}), (lambda m, p, via=None, m
 os.environ["HERDR_PANE_ID"] = "w4:p1"
 try:
     with contextlib.redirect_stdout(io.StringIO()) as o:
-        e.add(["--done-if", "ok", "--at", "laptop", "--why", "unblocks 0.3", "plug", "in", "the", "key"])
+        e.add(["--done-if", "ok", "--why", "t", "--at", "laptop", "--why", "unblocks 0.3", "plug", "in", "the", "key"])
     eid = o.getvalue().split()[1].rstrip(":")
     j = json.load(open(os.path.join(e.DIR, eid + ".json")))
     assert j["at"] == "laptop" and j["what"] == "plug in the key" and j["agent"]["pane"] == "w4:p1", j
@@ -195,36 +195,37 @@ try:
             return str(x.code)
         return ""
     assert "--done-if" in _refused(["--at", "laptop", "plug", "it"])
-    assert "doesn't exist" in _refused(["--done-if", "ok", "--at", "laptop", "run", os.path.join(SD, "gone.sh")])
-    assert _refused(["--done-if", "ok", "--at", "laptop", "run", os.path.join(SD, "a.sh")]) == ""
-    assert "nearly the same" in _refused(["--done-if", "ok", "--at", "laptop", "run", os.path.join(SD, "a.sh") + "!"])
-    assert _refused(["--again", "--done-if", "ok", "--at", "laptop", "run", os.path.join(SD, "a.sh") + "!"]) == ""
+    assert "--why" in _refused(["--done-if", "ok", "--at", "laptop", "plug", "it"])
+    assert "doesn't exist" in _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "run", os.path.join(SD, "gone.sh")])
+    assert _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "run", os.path.join(SD, "a.sh")]) == ""
+    assert "nearly the same" in _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "run", os.path.join(SD, "a.sh") + "!"])
+    assert _refused(["--again", "--done-if", "ok", "--why", "t", "--at", "laptop", "run", os.path.join(SD, "a.sh") + "!"]) == ""
     # unclear errands: elided steps, a web page with no address
-    assert "leaves out steps" in _refused(["--done-if", "ok", "--at", "laptop", "Tailscale admin -> Machines -> ... -> Remove"])
-    assert "no address" in _refused(["--done-if", "ok", "--at", "laptop", "Web app review: open two films"])
+    assert "leaves out steps" in _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "Tailscale admin -> Machines -> ... -> Remove"])
+    assert "no address" in _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "Web app review: open two films"])
     os.environ["ERRANDS_STRICT"] = "0"   # the checks are heuristics: 0 turns a refusal into a warning, and it is filed
     err = io.StringIO()
     with contextlib.redirect_stderr(err):
-        assert _refused(["--done-if", "ok", "--at", "laptop", "Web app review: open two films"]) == ""
+        assert _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "Web app review: open two films"]) == ""
     assert err.getvalue().startswith("warning: errands add: it happens on a web page"), err.getvalue()
     os.environ.pop("ERRANDS_STRICT")
     for x in [x for x in e.gather()[1] if x["id"] and "two films" in x["what"]]:
         os.remove(os.path.join(e.DIR, x["id"] + ".json"))
     assert e.HUMAN.search("execute backup.sh at the desk")
-    assert _refused(["--done-if", "ok", "--at", "laptop", "Web app review at http://10.0.0.9:8420/: open two films"]) == ""
-    assert _refused(["--done-if", "ok", "--at", "laptop", "--no-page", "check the admin console cable"]) == ""
+    assert _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "Web app review at http://10.0.0.9:8420/: open two films"]) == ""
+    assert _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "--no-page", "check the admin console cable"]) == ""
     # the agent steers the page; the person signs in and approves. Page work refused; a sign-in or a device in their
     # hands passes (with a note: the page part is the agent's); --only-human says why it's theirs, on the card
-    assert "drive the page yourself" in _refused(["--done-if", "ok", "--at", "laptop", "1) Google Admin: create the group admin@x.city "
+    assert "drive the page yourself" in _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "1) Google Admin: create the group admin@x.city "
                                                   "(members Ann, Bob). 2) Account Register sheet: fill the '?' cells. Then tell me"])
-    assert "--only-human" in _refused(["--done-if", "ok", "--at", "laptop", "--link", "https://cast.google.com/publish",
+    assert "--only-human" in _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "--link", "https://cast.google.com/publish",
                                      "In the Cast console, tell me the Application ID of the receiver"])
     err = io.StringIO()
     with contextlib.redirect_stderr(err):
-        assert _refused(["--done-if", "ok", "--at", "laptop", "Unplug both TVs, then in the Cast console at https://cast.google.com "
+        assert _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "Unplug both TVs, then in the Cast console at https://cast.google.com "
                          "note the receiver URL"]) == ""
     assert "NOTE: the page part" in err.getvalue(), err.getvalue()
-    assert _refused(["--done-if", "ok", "--at", "laptop", "--only-human", "the console has no sign-in an agent may use",
+    assert _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "--only-human", "the console has no sign-in an agent may use",
                      "In the Cast console at https://cast.google.com/publish copy the receiver URL"]) == ""
     x = next(x for x in e.gather()[1] if x["id"] and "copy the receiver" in x["what"])
     assert "Why you: the console has no sign-in" in e.card(x, 1, 100), e.card(x, 1, 100)
@@ -234,7 +235,7 @@ try:
         assert x["done_if"] == "ok" and "Done if: ok" in e.card(x, 1, 100) and not x["_gone"], x
         os.remove(os.path.join(e.DIR, x["id"] + ".json"))   # not e.close: the history test below counts closes
     _g = os.path.join(SD, "soon-gone.sh"); open(_g, "w").write("")
-    assert _refused(["--done-if", "ok", "--at", "laptop", "run", _g]) == ""
+    assert _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "run", _g]) == ""
     os.remove(_g)
     x = next(x for x in e.gather()[1] if x["id"] and "soon-gone" in x["what"])
     assert x["_gone"] == [_g] and "no longer exists" in e.card(x, 1, 200), x
@@ -244,18 +245,18 @@ try:
     assert not os.path.exists(os.path.join(e.DIR, eid + ".json"))
     assert sent == [("", "w4:p1", "herdr", f"[errands] The user did errand {eid} at laptop: plug in the key -- done at 3pm")], sent
     with contextlib.redirect_stdout(io.StringIO()):
-        e.add(["--done-if", "ok", "--at", "laptop", "x"])
+        e.add(["--done-if", "ok", "--why", "t", "--at", "laptop", "x"])
     eid = [f for f in os.listdir(e.DIR)][0][:-5]
     with contextlib.redirect_stdout(io.StringIO()):
         e.close(eid, "", False)
     assert not os.listdir(e.DIR) and len(sent) == 1
     # the list explains itself: numbered, what it unblocks, who asked, and how to close one ; errands go walks this machine's: d done (with a note), x drop, s skip
     with contextlib.redirect_stdout(io.StringIO()):
-        e.add(["--done-if", "ok", "--at", d.HOST, "--why", "unblocks 0.4", "touch", "the", "key"]); e.add(["--done-if", "ok", "--at", d.HOST, "unplug", "it"])
+        e.add(["--done-if", "ok", "--why", "t", "--at", d.HOST, "--why", "unblocks 0.4", "touch", "the", "key"]); e.add(["--done-if", "ok", "--why", "t", "--at", d.HOST, "unplug", "it"])
     with contextlib.redirect_stdout(io.StringIO()) as o:
         e.show()
     out = o.getvalue()
-    assert "3 errands for you, 3 here" in out and "  1. " in out and "Unblocks: unblocks 0.4" in out, out
+    assert "3 errands for you, 3 here" in out and "  1. " in out and "Why: unblocks 0.4" in out, out
     assert "For: the " in out and "errands done ID" in out, out
     # what the screen's stale and unclear tell the agent: its errand, and how to fix it
     f = dict(id="ab12", at="laptop", what="touch the key")
@@ -272,7 +273,7 @@ try:
     # --from: an errand that becomes relevant at a date ahead:
     # hidden from the list and the screen until then, named on a "later" line; done/drop still find it
     with contextlib.redirect_stdout(io.StringIO()):
-        e.add(["--done-if", "ok", "--at", d.HOST, "--from", "2999-01-02", "renew", "the", "cert"]); e.add(["--done-if", "ok", "--at", d.HOST, "--from", "2000-01-01", "past", "one"])
+        e.add(["--done-if", "ok", "--why", "t", "--at", d.HOST, "--from", "2999-01-02", "renew", "the", "cert"]); e.add(["--done-if", "ok", "--why", "t", "--at", d.HOST, "--from", "2000-01-01", "past", "one"])
     with contextlib.redirect_stdout(io.StringIO()) as o:
         e.show()
     out = o.getvalue()
@@ -282,7 +283,7 @@ try:
             e.close(x["id"], "", False)
     assert not os.listdir(e.DIR)
     with contextlib.redirect_stdout(io.StringIO()), contextlib.suppress(SystemExit):
-        e.add(["--done-if", "ok", "--at", d.HOST, "--from", "next tuesday", "x"])
+        e.add(["--done-if", "ok", "--why", "t", "--at", d.HOST, "--from", "next tuesday", "x"])
     assert not os.listdir(e.DIR), "an unreadable --from files nothing"
     # p goes back: closed errands are
     # kept in a history; reopen files one again as it was, and one marked done tells its agent
@@ -362,10 +363,10 @@ try:
                                               text=True).stderr
     run("release", "1"); assert len(owners()) == 1 and len(TABS) == 2   # released: forgotten, still open
     # look: 👉 in the list, and an errand at this machine that knows the tab; done on it takes the 👉 away
-    assert "👉 flagged" in run("look", new[:6], "sign in, then tell me")
+    assert "👉 flagged" in run("look", new[:6], "sign in, then tell me", "--why", "story 1 needs the token")
     out = run("list"); assert "  2. 👉 " in out and "👉 sign in, then tell me" in out, out
     ej = [json.load(open(os.path.join(e.DIR, f))) for f in os.listdir(e.DIR)]
-    assert len(ej) == 1 and ej[0]["at"] == d.HOST and ej[0]["why"] == "sign in, then tell me", ej
+    assert len(ej) == 1 and ej[0]["at"] == d.HOST and ej[0]["why"] == "story 1 needs the token", ej
     assert ej[0]["tab"]["browser"] == "work" and ej[0]["tab"]["id"] == new and "Look at the tab 'https://example.com/a?b=1&c=2' in work" in ej[0]["what"]
     with contextlib.redirect_stdout(io.StringIO()) as o_:
         e.show()
@@ -394,7 +395,7 @@ try:
     age(0, asked_at=25, touched=25, opened=25)
     assert run("sweep").startswith("closed ") and [x["title"] for x in TABS] == ["Mail"]
     TABS[0]["title"] = "Mail (3)"; assert run("sweep", "--days", "0") == "" and len(TABS) == 1
-    run("open", "https://example.com/y"); run("look", "2", "here")
+    run("open", "https://example.com/y"); run("look", "2", "here", "--why", "t")
     assert "closed" in run("close", "2") and len(TABS) == 1 and owners() == [] and not os.listdir(e.DIR)
 
     # sentinels: a third field names the tab that marks the profile; without it nothing is touched
@@ -475,7 +476,7 @@ assert d.decide_valid(dict(good, link={"url": "ftp://a"})) and d.decide_valid(di
 JSF = os.path.join(tempfile.mkdtemp(), "fill.js"); open(JSF, "w").write('await fill("Name", "Ann")')
 os.environ["HERDR_PANE_ID"] = "w4:p1"
 with contextlib.redirect_stdout(io.StringIO()) as o:
-    e.add(["--done-if", "ok", "--at", d.HOST, "--link", "https://a.test/", "--browser", "work", "--point", "Go", "--link", "https://b.test/", "--js", "@" + JSF, "do", "both"])
+    e.add(["--done-if", "ok", "--why", "t", "--at", d.HOST, "--link", "https://a.test/", "--browser", "work", "--point", "Go", "--link", "https://b.test/", "--js", "@" + JSF, "do", "both"])
 j = json.load(open(os.path.join(e.DIR, o.getvalue().split()[1].rstrip(":") + ".json")))
 assert e.links_of(j) == [{"url": "https://a.test/", "browser": "work", "point": [{"text": "Go"}]}, {"url": "https://b.test/", "js": 'await fill("Name", "Ann")'}], j
 assert e.links_of({"link": L}) == [L] and e.links_of({}) == []
@@ -485,7 +486,7 @@ with contextlib.redirect_stdout(io.StringIO()) as o:
 e.machines = _ms
 assert "Link: https://a.test/ in work" in o.getvalue() and "Link: https://b.test/" in o.getvalue(), o.getvalue()
 with contextlib.suppress(SystemExit), contextlib.redirect_stdout(io.StringIO()):
-    e.add(["--done-if", "ok", "--at", d.HOST, "--browser", "work", "x"])
+    e.add(["--done-if", "ok", "--why", "t", "--at", d.HOST, "--browser", "work", "x"])
 assert len(os.listdir(e.DIR)) == 1, "a --browser before any --link files nothing"
 os.remove(os.path.join(e.DIR, j["id"] + ".json")); os.environ.pop("HERDR_PANE_ID")
 import shutil, socket, threading, time, http.server
@@ -557,7 +558,7 @@ else:
         # the page leaves the sign-in (a 2FA step still counts as signing in), and the agent hears it from the wait
         tid = next(p["id"] for p in t.pages(port) if p["url"] == url)
         with contextlib.redirect_stdout(io.StringIO()):
-            t.main(["look", tid[:8], "sign in"])
+            t.main(["look", tid[:8], "sign in", "--why", "t"])
         eid = next(x for x in json.load(open(t.FILE)) if x["id"] == tid)["look"]["errand"]
         go = lambda path: t.ws_eval(port, tid, f"location.href = {json.dumps(url.rsplit('/', 1)[0] + path)}")
         out = io.StringIO()
@@ -574,13 +575,13 @@ else:
         assert d.history("errands")[-1].get("by") == "tabs wait"
         # --until: the agent's own condition; and a human who closes the errand by hand ends the wait too
         with contextlib.redirect_stdout(io.StringIO()):
-            t.main(["look", tid[:8], "approve"])
+            t.main(["look", tid[:8], "approve", "--why", "t"])
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             t.wait(tid[:8], "work", "location.pathname === '/dashboard'", 0.2)
         assert "through" in out.getvalue(), out.getvalue()
         with contextlib.redirect_stdout(io.StringIO()):
-            t.main(["look", tid[:8], "approve"])
+            t.main(["look", tid[:8], "approve", "--why", "t"])
         eid = next(x for x in json.load(open(t.FILE)) if x["id"] == tid)["look"]["errand"]
         os.remove(os.path.join(t.errands.DIR, eid + ".json"))
         out = io.StringIO()
@@ -589,7 +590,7 @@ else:
         assert "closed errand" in out.getvalue() and "by hand" in out.getvalue(), out.getvalue()
         try:
             with contextlib.redirect_stdout(io.StringIO()):
-                t.main(["look", tid[:8], "approve"])
+                t.main(["look", tid[:8], "approve", "--why", "t"])
                 t.wait(tid[:8], "work", "false", 0.05); raise AssertionError("no timeout")
         except SystemExit as x:
             assert "still waiting" in str(x), x

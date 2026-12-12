@@ -8,9 +8,13 @@ decide is for your decisions, errands for your hands).
   errands again [--here]      the screen from the errand you closed last (p in the screen goes back too): reopen one
                               done or dropped by mistake
   errands list [--here]       the list as text, grouped by machine (what `errands` prints to a pipe or an agent)
-  errands add --at HOST --done-if TEXT [--why TEXT] [--task ID] [--from WHEN] [--again] [--no-page] [--only-human WHY] [--link URL [--browser NAME] [--point "TEXT|LABEL"]... [--js CODE|@FILE]]... WHAT
+  errands add --at HOST --done-if TEXT --why TEXT [--task ID] [--from WHEN] [--again] [--no-page] [--only-human WHY] [--link URL [--browser NAME] [--point "TEXT|LABEL"]... [--js CODE|@FILE]]... WHAT
                               an agent: you must do WHAT at HOST (or said you will when you are there). First check
                               the machine's logs and state yourself: file only what a person must do or judge.
+                              WHAT is the smallest piece only a person can do (a sign-in, a token, a key to touch,
+                              their judgment): every step before and after it is the agent's (the page via --link and
+                              --js, a rehearsed script, checking the result); one errand per such piece.
+                              --why: why the task exists (what it is for, what waits on it), shown on the card.
                               --done-if: what they see when it worked ("the dock's lights go green"), so they can't
                               read a side remark as the task. Refused: a script (*.sh) it names that doesn't exist, a
                               near-copy of an open errand of yours (--again files it anyway), steps left out ("> ... >"),
@@ -161,7 +165,7 @@ def order(items):
 
 
 def card(e, n, width):
-    """One errand as text: its number and id, what to do (wrapped), what it unblocks, who filed it."""
+    """One errand as text: its number and id, what to do (wrapped), why it exists, who filed it."""
     pad = " " * 11   # under the text, past "  1. c59c  "
     out = textwrap.wrap(e["what"], width, initial_indent=f"{n:>3}. {e['id'] or '----'}  ", subsequent_indent=pad)
     if e.get("only_human"):
@@ -169,7 +173,7 @@ def card(e, n, width):
     if e.get("done_if"):
         out += textwrap.wrap(e["done_if"], width, initial_indent=pad + "Done if: ", subsequent_indent=pad + "         ")
     if e.get("why"):
-        out += textwrap.wrap(e["why"], width, initial_indent=pad + "Unblocks: ", subsequent_indent=pad + "          ")
+        out += textwrap.wrap(e["why"], width, initial_indent=pad + "Why: ", subsequent_indent=pad + "     ")
     for g in e.get("_gone") or []:
         out.append(pad + f"⚠ {g} no longer exists: likely stale")
     if e.get("tab"):
@@ -307,7 +311,7 @@ def tui(scr, here=False, back=0):
             put(f"⚠ {g} no longer exists: likely stale (t asks the agent)", curses.A_BOLD)
         if e.get("why"):
             put("")
-            put("Unblocks: " + e["why"], curses.A_DIM)
+            put("Why: " + e["why"], curses.A_DIM)
         put("")
         for i, (k, label) in enumerate(items_):
             put(f"{'❯' if i == sel else ' '} {label}", curses.A_REVERSE if i == sel else 0)
@@ -517,6 +521,9 @@ def add(args):
     if not (done_if or "").strip():   # without it, a side remark ("a new terminal opens there") is read as the task
         refuse('errands add: --done-if TEXT is required: what the person sees when it worked ("the dock\'s lights go green", '
                '"the script\'s log ends with ok"), so a side remark is never read as the task')
+    if not why.strip():
+        refuse('errands add: --why TEXT is required: why the task exists, what it is for and what waits on it '
+               '("story 4.2 deploys once the key is enrolled"), shown on the card')
     if ELIDED.search(what):
         refuse('errands add: "> ... >" leaves out steps: write every click, as they will see it')
     if not (ls or no_page or what.startswith("Look at the tab") or URL.search(what)) and WEB.search(what + " " + why):

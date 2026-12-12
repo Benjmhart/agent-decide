@@ -9,7 +9,10 @@
                                    untouched; or a new one at URL. Prints the tab id. The way to get a tab.
   tabs open [--browser NAME] [--task ID] [--for TEXT] URL   open a tab and claim it; prints its id
   tabs claim TAB [--browser NAME] [--task ID] [--for TEXT]  an agent: an open tab is yours (TAB may be part of its URL)
-  tabs look TAB REASON             an agent: point the human at it (👉 here, and an errand at this machine)
+  tabs look TAB REASON [--why TEXT]
+                                   an agent: point the human at it (👉 here, and an errand at this machine).
+                                   REASON: the smallest thing only they can do there (sign in, solve the CAPTCHA,
+                                   Submit); --why: why the task exists, else the tab's --task and --for
   tabs wait TAB [--until JS] [--minutes N]
                                    an agent, after `tabs look`: block until the human is through (run it in the
                                    background): the page leaves the one it was on for one that is no sign-in, 2FA or
@@ -625,7 +628,7 @@ def main(a):
             return v
         return default
     browser, days, task, purpose = opt("--browser"), opt("--days", "3"), opt("--task"), opt("--for")
-    until, mins = opt("--until"), opt("--minutes", "30")
+    until, mins, why = opt("--until"), opt("--minutes", "30"), opt("--why")
     dry = "--dry-run" in a
     a = [x for x in a if x != "--dry-run"]
     cmd = a[0] if a else "list"
@@ -686,7 +689,11 @@ def main(a):
         e = owned(st, b, p)
         if cmd == "look":
             what = f"Look at the tab '{p['title'] or p['url']}' in {b}: {a[2]}"
-            fe = errands.file_errand(HOST, what, a[2], tab={"browser": b, "id": p["id"], "url": p["url"],
+            why = why or " ".join(x for x in (e.get("task"), e.get("purpose") and f"({e['purpose']})") if x)
+            if not why:
+                errands.refuse('tabs look: --why TEXT is required (the tab has no --task): why the task exists, '
+                               'shown on the errand')
+            fe = errands.file_errand(HOST, what, why or a[2], tab={"browser": b, "id": p["id"], "url": p["url"],
                                                              "title": p["title"]})
             e["look"] = {"reason": a[2], "at": time.time(), "errand": fe["id"]}
             return print(f"👉 flagged '{p['title']}' in {b}; errand {fe['id']} at {HOST}")

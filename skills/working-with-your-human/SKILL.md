@@ -35,12 +35,14 @@ if they answer in your chat, run `decide done` to withdraw the card.
 ## Something only they can do at a machine: `errands add`
 
 ```
-errands add --at <machine> --why "<your task>: what it unblocks" --done-if "<what they see when it worked>" \
+errands add --at <machine> --why "<why the task exists: what it is for, what waits on it>" --done-if "<what they see when it worked>" \
   "<exactly what to do, with paths>"
 ```
 
-Check the machine's logs and state yourself first: file only what a person must do or judge. `--done-if` is
-required. `errands add` refuses an errand naming a script that doesn't exist, a near-copy of your own
+Check the machine's logs and state yourself first: file only what a person must do or judge. Ask for the
+**smallest piece only they can do** (a sign-in, a token only they may make, a key to touch, their judgment) and do every
+step before and after it yourself: open and fill the page (`--link`, `--js`), write and rehearse the script, check the
+result. One errand per such piece. `--done-if` and `--why` (why the task exists, shown on the card) are required. `errands add` refuses an errand naming a script that doesn't exist, a near-copy of your own
 open errand (`--again` if it really is a second one), steps left out (`> ... >`), a web page with no address
 (`--link` it; `--no-page` if none is involved), and page work you can do yourself (below; `--only-human "why"` when
 you truly can't).
@@ -63,7 +65,7 @@ their part:
 
 ```
 # point at the spot first (point-here, if installed), then:
-tabs look <tab> "sign in as the work account (Google); leave the tab open"   # 👉, and an errand at this machine
+tabs look <tab> "sign in as the work account (Google); leave the tab open" --why "<why>"   # 👉, and an errand at this machine
 tabs wait <tab>     # run it in the background: it returns once they are through, and closes that errand itself
 ```
 

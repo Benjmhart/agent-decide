@@ -61,7 +61,7 @@ decide is for your decisions; `errands` is for your hands: a token to make in yo
 plug in, a YubiKey to touch, something you said you would do "when I'm at the desktop".
 
 ```
-errands add --at server --why "unblocks the deploy (story 4.2)" --done-if "enroll.sh ends with ok" \
+errands add --at server --why "the deploy (story 4.2) waits on the key being enrolled" --done-if "enroll.sh ends with ok" \
   "plug in the YubiKey and run ops/enroll.sh"   # an agent
 errands               # you, at a terminal: each errand in turn, this machine's first (--here: only those)
 errands list          # the same as text (what an agent or a pipe gets from `errands`)
@@ -124,8 +124,12 @@ went. A script card has an errand's other choices too, sent to its `OPS_FROM` ag
 asked for a password I don't have"), drop, open its chat. A script with no `OPS_FROM` line says so on its card: your
 note goes into its `.log`.
 
+**Smallest piece, and why.** An errand asks for the smallest piece only you can do (a sign-in, a token, a key to
+touch, your judgment); the agent does every step before and after it (opens and fills the page, writes and rehearses
+the script, checks the result), one errand per such piece. Its card says **Why**: why the task exists.
+
 **Checks on `errands add`.** `--done-if` is required: what you see when it worked, so a side remark is never read as
-the task. An errand naming a script (`*.sh`) that doesn't exist is refused (and one whose script is deleted later shows
+the task. So is `--why`: why the task exists (`tabs look` takes `--why`, else the tab's task and purpose). An errand naming a script (`*.sh`) that doesn't exist is refused (and one whose script is deleted later shows
 ⚠ with stale first). A near-copy of the same agent's open errand at the same machine is refused unless `--again`, and so are steps left out (`> ... >`) and a web page (an admin, console, dashboard, web app, sheet) with no address: `--link` it, or `--no-page` when none is involved.
 So is work on a page that the agent can do itself once you are signed in (note, copy, compare, fill, create a group,
 a token, a webhook...) when nothing in it is yours to give (a sign-in, a payment, an approval, your own words or
@@ -148,7 +152,7 @@ tabs use --browser NAME --task "story 3.2" --for "sign-in" URL
                                   # an agent: its tab for this task and purpose, else a new one at URL; prints the id
 tabs open [--browser NAME] [--task ID] [--for TEXT] URL    # open a tab and claim it (the first browser by default)
 tabs claim TAB [--task ID] [--for TEXT]                    # an open tab is mine (TAB may be part of its URL)
-tabs look TAB "sign in, then tell me"   # an agent: 👉 in the list, and an errand at this machine
+tabs look TAB "sign in, then tell me" --why TEXT   # an agent: 👉 in the list, and an errand at this machine
 tabs wait TAB [--until JS] [--minutes N] # an agent, after look: returns when you are through (below)
 tabs front TAB                    # bring it to the front
 tabs keep TAB                     # still needed (answers the sweep's question)
