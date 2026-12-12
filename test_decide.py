@@ -122,63 +122,71 @@ finally:
     d.submit = _sub
 
 # errands: add writes <id>.json with the agent; the list shows it under its machine, and a waiting script (a
-# NEEDS-BEN line, no .log yet); done removes it and prompts the agent that filed it; drop removes it silently
+# NEEDS-HUMAN line, no .log yet); done removes it and prompts the agent that filed it; drop removes it silently
 import contextlib, io
 import errands as e
 SD = tempfile.mkdtemp(); os.environ["ERRANDS_SCRIPTS"] = SD
-open(os.path.join(SD, "a.sh"), "w").write("#!/bin/sh\n# NEEDS-BEN: sudo for the disk\n")
-open(os.path.join(SD, "b.sh"), "w").write("#!/bin/sh\n# NEEDS-BEN: already ran\n"); open(os.path.join(SD, "b.log"), "w").write("ok")
+open(os.path.join(SD, "a.sh"), "w").write("#!/bin/sh\n# NEEDS-HUMAN: sudo for the disk\n")
+open(os.path.join(SD, "b.sh"), "w").write("#!/bin/sh\n# NEEDS-HUMAN: already ran\n"); open(os.path.join(SD, "b.log"), "w").write("ok")
 _ms, _sub, sent = e.machines, e.submit, []
 e.machines, e.submit = (lambda: {"": (d.HOST, None)}), (lambda m, p, via=None, ms=None, text=None: sent.append((m, p, via, text)))
 os.environ["HERDR_PANE_ID"] = "w4:p1"
 try:
     with contextlib.redirect_stdout(io.StringIO()) as o:
-        e.add(["--done-if", "ok", "--at", "micro", "--why", "unblocks 0.3", "plug", "in", "the", "key"])
+        e.add(["--done-if", "ok", "--at", "laptop", "--why", "unblocks 0.3", "plug", "in", "the", "key"])
     eid = o.getvalue().split()[1].rstrip(":")
     j = json.load(open(os.path.join(e.DIR, eid + ".json")))
-    assert j["at"] == "micro" and j["what"] == "plug in the key" and j["agent"]["pane"] == "w4:p1", j
+    assert j["at"] == "laptop" and j["what"] == "plug in the key" and j["agent"]["pane"] == "w4:p1", j
     with contextlib.redirect_stdout(io.StringIO()) as o:
         e.show()
     out = o.getvalue()
-    assert "== at micro" in out and f"{eid}  plug in the key" in out and "unblocks 0.3" in out, out
+    assert "== at laptop" in out and f"{eid}  plug in the key" in out and "unblocks 0.3" in out, out
     assert "a.sh" in out and "sudo for the disk" in out and "b.sh" not in out, out
-    # won't run (Ben 2026-12-07: "errands doesn't let me skip running a script"): its .log says so, its OPS_FROM agent told
+    # won't run: its .log says so, its OPS_FROM agent told
     open(os.path.join(SD, "c.sh"), "w").write("#!/bin/sh\n# NEEDS-BEN: reboot\nOPS_FROM=w2:pA ops_log c\n")
     sc = {os.path.basename(x["script"]): x for x in e.gather()[1] if not x["id"]}
     c = sc["c.sh"]
     assert c["ops_from"] == "w2:pA" and sc["a.sh"]["ops_from"] == "", sc
     assert e.script_done(c, {"": (d.HOST, None)}, "not tonight") == "off the list; told the agent in w2:pA"
-    assert open(os.path.join(SD, "c.log")).read().startswith("SKIPPED: Ben chose not to run") and "not tonight" in sent[-1][3], sent[-1]
+    assert open(os.path.join(SD, "c.log")).read().startswith("SKIPPED: the user chose not to run") and "not tonight" in sent[-1][3], sent[-1]
     assert sent[-1][:2] == ("", "w2:pA") and not [x for x in e.gather()[1] if x.get("script", "").endswith("c.sh")]
     sent.pop()
-    # ran it (Ben 2026-12-08: "no option to mark a script as run"): same path, RAN in its log, the agent told he ran it
+    # ran it: same path, RAN in its log, the agent told it was run; the older NEEDS-BEN marker still counts
     open(os.path.join(SD, "f.sh"), "w").write("#!/bin/sh\n# NEEDS-BEN: flash\nOPS_FROM=w2:pA ops_log f\n")
     f = next(x for x in e.gather()[1] if x.get("script", "").endswith("f.sh"))
     assert e.script_done(f, {"": (d.HOST, None)}, "", "ran") == "off the list; told the agent in w2:pA"
-    assert open(os.path.join(SD, "f.log")).read().startswith("RAN: Ben says he ran") and "Ben ran " in sent[-1][3], sent[-1]
+    assert open(os.path.join(SD, "f.log")).read().startswith("RAN: the user says they ran") and "The user ran " in sent[-1][3], sent[-1]
     sent.pop()
-    # OPS_FROM set in an if or as a default (Ben 2026-12-10: no way to message about the nomad scripts)
+    # OPS_FROM set in an if or as a default; a herdr or tmux pane, or a repo whose agent a connector reports (its cwd)
     ns = {}; exec(e.PROBE.split("ops = os.environ")[0], ns)
-    assert ns["FROM"]("x\nif a; then b; else OPS_FROM=${OPS_FROM:-wR:p1}; fi\n") == "wR:p1"
-    assert ns["FROM"]("[[ -n $X ]] || OPS_FROM=far:w2:pA\n") == "far:w2:pA" and ns["FROM"]("echo hi\n") == ""
-    # parity (Ben 2026-12-08: "no way to message an agent about the outcome of a script"): OPS_FROM is the filer
+    assert ns["FROM"]("x\nif a; then b; else OPS_FROM=${OPS_FROM:-wR:p1}; fi\n") == ["wR:p1", "herdr"]
+    assert ns["FROM"]("[[ -n $X ]] || OPS_FROM=far:w2:pA\n") == ["far:w2:pA", "herdr"] and ns["FROM"]("echo hi\n") == ["", ""]
+    assert ns["FROM"]("OPS_FROM=${TMUX_PANE:-%7}\n") == ["%7", "tmux"]
+    _cw = os.path.join(FAKE, "decide-connector-cwd")
+    open(_cw, "w").write("#!/bin/sh\necho '[{\"id\": \"%3\", \"cwd\": \"/src/myrepo\"}]'\n"); os.chmod(_cw, 0o755)
+    assert ns["FROM"]("OPS_FROM=${HERDR_PANE_ID:-desk:myrepo}\n") == ["%3", "cwd"] and ns["FROM"]("OPS_FROM=other\n") == ["", ""]
+    os.remove(_cw)
+    # OPS_FROM is the filer, told the script's outcome like an errand's
     _M = {"": (d.HOST, None)}
     g = e.script_item("", _M, "~/x.sh", "why", "w2:pA")
     assert g["agent"]["pane"] == "w2:pA" and g["_am"] == "" and "w2:pA" in e.who(g), g
     g = e.script_item("", _M, "~/x.sh", "why", "far:w2:pA")
     assert g["agent"] == {"repo": "script", "machine": "far", "pane": "w2:pA", "via": "herdr"} and g["_am"] is None, g
+    g = e.script_item("", _M, "~/x.sh", "why", "far:%3", "tmux")
+    assert g["agent"]["pane"] == "%3" and g["agent"]["via"] == "tmux" and g["agent"]["machine"] == "far", g
+    assert e.script_item("", _M, "~/x.sh", "why", "%3", "tmux")["agent"]["machine"] == d.HOST
     g = e.script_item("", _M, "~/x.sh", "why", "")
     assert "no OPS_FROM" in e.who(g) and not g["agent"].get("pane"), g
-    open(os.path.join(SD, "h.sh"), "w").write("#!/bin/sh\n# NEEDS-BEN: x\n")
+    open(os.path.join(SD, "h.sh"), "w").write("#!/bin/sh\n# NEEDS-HUMAN: x\n")
     h = next(x for x in e.gather()[1] if x.get("script", "").endswith("h.sh"))
     assert e.script_done(h, _M, "asked for a password I don't have", "skipped").endswith("the note is in its log")
     assert "password I don't have" in open(os.path.join(SD, "h.log")).read() and not sent
     os.remove(os.path.join(SD, "h.log"))
     assert e.script_done(h, _M, "", "dropped") == "off the list" and open(os.path.join(SD, "h.log")).read().startswith("DROPPED")
-    sf = dict(script="~/x.sh", at="micro")
-    assert e.MESSAGE_S.format(**sf, note="it asked for a password") == "[ops] Ben, on your script ~/x.sh at micro: it asked for a password"
-    assert "delete it" in e.STALE_S.format(**sf, note="") and "NEEDS-BEN" in e.UNCLEAR_S.format(**sf, note="")
-    # add's checks (station-maintenance 2026-12-08): a done-if, no deleted script, no near-copy of your open errand
+    sf = dict(script="~/x.sh", at="laptop")
+    assert e.MESSAGE_S.format(**sf, note="it asked for a password") == "[ops] The user, on your script ~/x.sh at laptop: it asked for a password"
+    assert "delete it" in e.STALE_S.format(**sf, note="") and "NEEDS-HUMAN" in e.UNCLEAR_S.format(**sf, note="")
+    # add's checks: a done-if, no deleted script, no near-copy of your open errand
     def _refused(args):
         try:
             with contextlib.redirect_stdout(io.StringIO()):
@@ -186,28 +194,37 @@ try:
         except SystemExit as x:
             return str(x.code)
         return ""
-    assert "--done-if" in _refused(["--at", "micro", "plug", "it"])
-    assert "doesn't exist" in _refused(["--done-if", "ok", "--at", "micro", "run", os.path.join(SD, "gone.sh")])
-    assert _refused(["--done-if", "ok", "--at", "micro", "run", os.path.join(SD, "a.sh")]) == ""
-    assert "nearly the same" in _refused(["--done-if", "ok", "--at", "micro", "run", os.path.join(SD, "a.sh") + "!"])
-    assert _refused(["--again", "--done-if", "ok", "--at", "micro", "run", os.path.join(SD, "a.sh") + "!"]) == ""
-    # Ben 2026-12-10: unclear errands: elided steps, a web page with no address
-    assert "leaves out steps" in _refused(["--done-if", "ok", "--at", "micro", "Tailscale admin -> Machines -> ... -> Remove"])
-    assert "no address" in _refused(["--done-if", "ok", "--at", "micro", "Web app review: open two films"])
-    assert _refused(["--done-if", "ok", "--at", "micro", "Web app review at http://10.0.0.9:8420/: open two films"]) == ""
-    assert _refused(["--done-if", "ok", "--at", "micro", "--no-page", "check the admin console cable"]) == ""
-    # Ben 2026-12-11: the agent steers the page; he signs in and approves. bc7b and 1def, refused; a sign-in or a device
-    # in his hands passes (with a note: the page part is the agent's); --only-human says why it's his, on the card
-    assert "drive the page yourself" in _refused(["--done-if", "ok", "--at", "micro", "1) Google Admin: create the group admin@x.city "
-                                                  "(members Ben, Mark). 2) Account Register sheet: fill the '?' cells. Then tell me"])
-    assert "--only-human" in _refused(["--done-if", "ok", "--at", "micro", "--link", "https://cast.google.com/publish",
+    assert "--done-if" in _refused(["--at", "laptop", "plug", "it"])
+    assert "doesn't exist" in _refused(["--done-if", "ok", "--at", "laptop", "run", os.path.join(SD, "gone.sh")])
+    assert _refused(["--done-if", "ok", "--at", "laptop", "run", os.path.join(SD, "a.sh")]) == ""
+    assert "nearly the same" in _refused(["--done-if", "ok", "--at", "laptop", "run", os.path.join(SD, "a.sh") + "!"])
+    assert _refused(["--again", "--done-if", "ok", "--at", "laptop", "run", os.path.join(SD, "a.sh") + "!"]) == ""
+    # unclear errands: elided steps, a web page with no address
+    assert "leaves out steps" in _refused(["--done-if", "ok", "--at", "laptop", "Tailscale admin -> Machines -> ... -> Remove"])
+    assert "no address" in _refused(["--done-if", "ok", "--at", "laptop", "Web app review: open two films"])
+    os.environ["ERRANDS_STRICT"] = "0"   # the checks are heuristics: 0 turns a refusal into a warning, and it is filed
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        assert _refused(["--done-if", "ok", "--at", "laptop", "Web app review: open two films"]) == ""
+    assert err.getvalue().startswith("warning: errands add: it happens on a web page"), err.getvalue()
+    os.environ.pop("ERRANDS_STRICT")
+    for x in [x for x in e.gather()[1] if x["id"] and "two films" in x["what"]]:
+        os.remove(os.path.join(e.DIR, x["id"] + ".json"))
+    assert e.HUMAN.search("execute backup.sh at the desk") and not e.HUMAN.search("ops @desk")
+    assert _refused(["--done-if", "ok", "--at", "laptop", "Web app review at http://10.0.0.9:8420/: open two films"]) == ""
+    assert _refused(["--done-if", "ok", "--at", "laptop", "--no-page", "check the admin console cable"]) == ""
+    # the agent steers the page; the person signs in and approves. Page work refused; a sign-in or a device in their
+    # hands passes (with a note: the page part is the agent's); --only-human says why it's theirs, on the card
+    assert "drive the page yourself" in _refused(["--done-if", "ok", "--at", "laptop", "1) Google Admin: create the group admin@x.city "
+                                                  "(members Ann, Bob). 2) Account Register sheet: fill the '?' cells. Then tell me"])
+    assert "--only-human" in _refused(["--done-if", "ok", "--at", "laptop", "--link", "https://cast.google.com/publish",
                                      "In the Cast console, tell me the Application ID of the receiver"])
     err = io.StringIO()
     with contextlib.redirect_stderr(err):
-        assert _refused(["--done-if", "ok", "--at", "micro", "Unplug both TVs, then in the Cast console at https://cast.google.com "
+        assert _refused(["--done-if", "ok", "--at", "laptop", "Unplug both TVs, then in the Cast console at https://cast.google.com "
                          "note the receiver URL"]) == ""
     assert "NOTE: the page part" in err.getvalue(), err.getvalue()
-    assert _refused(["--done-if", "ok", "--at", "micro", "--only-human", "the console has no sign-in an agent may use",
+    assert _refused(["--done-if", "ok", "--at", "laptop", "--only-human", "the console has no sign-in an agent may use",
                      "In the Cast console at https://cast.google.com/publish copy the receiver URL"]) == ""
     x = next(x for x in e.gather()[1] if x["id"] and "copy the receiver" in x["what"])
     assert "Why you: the console has no sign-in" in e.card(x, 1, 100), e.card(x, 1, 100)
@@ -217,7 +234,7 @@ try:
         assert x["done_if"] == "ok" and "Done if: ok" in e.card(x, 1, 100) and not x["_gone"], x
         os.remove(os.path.join(e.DIR, x["id"] + ".json"))   # not e.close: the history test below counts closes
     _g = os.path.join(SD, "soon-gone.sh"); open(_g, "w").write("")
-    assert _refused(["--done-if", "ok", "--at", "micro", "run", _g]) == ""
+    assert _refused(["--done-if", "ok", "--at", "laptop", "run", _g]) == ""
     os.remove(_g)
     x = next(x for x in e.gather()[1] if x["id"] and "soon-gone" in x["what"])
     assert x["_gone"] == [_g] and "no longer exists" in e.card(x, 1, 200), x
@@ -225,15 +242,14 @@ try:
     with contextlib.redirect_stdout(io.StringIO()):
         e.close(eid, "done at 3pm", True)
     assert not os.path.exists(os.path.join(e.DIR, eid + ".json"))
-    assert sent == [("", "w4:p1", "herdr", f"[errands] Ben did errand {eid} at micro: plug in the key -- done at 3pm")], sent
+    assert sent == [("", "w4:p1", "herdr", f"[errands] The user did errand {eid} at laptop: plug in the key -- done at 3pm")], sent
     with contextlib.redirect_stdout(io.StringIO()):
-        e.add(["--done-if", "ok", "--at", "micro", "x"])
+        e.add(["--done-if", "ok", "--at", "laptop", "x"])
     eid = [f for f in os.listdir(e.DIR)][0][:-5]
     with contextlib.redirect_stdout(io.StringIO()):
         e.close(eid, "", False)
     assert not os.listdir(e.DIR) and len(sent) == 1
-    # the list explains itself: numbered, what it unblocks, who asked, and how to close one (Ben 2026-12-05: "a blob
-    # of tasks without instructions"); errands go walks this machine's: d done (with a note), x drop, s skip
+    # the list explains itself: numbered, what it unblocks, who asked, and how to close one ; errands go walks this machine's: d done (with a note), x drop, s skip
     with contextlib.redirect_stdout(io.StringIO()):
         e.add(["--done-if", "ok", "--at", d.HOST, "--why", "unblocks 0.4", "touch", "the", "key"]); e.add(["--done-if", "ok", "--at", d.HOST, "unplug", "it"])
     with contextlib.redirect_stdout(io.StringIO()) as o:
@@ -242,18 +258,18 @@ try:
     assert "3 errands for you, 3 here" in out and "  1. " in out and "Unblocks: unblocks 0.4" in out, out
     assert "For: the " in out and "errands done ID" in out, out
     # what the screen's stale and unclear tell the agent: its errand, and how to fix it
-    f = dict(id="ab12", at="micro", what="touch the key")
-    assert "off his list" in e.STALE.format(**f, note="") and "off his list" in e.UNCLEAR.format(**f, note="") and \
+    f = dict(id="ab12", at="laptop", what="touch the key")
+    assert "off their list" in e.STALE.format(**f, note="") and "off their list" in e.UNCLEAR.format(**f, note="") and \
         "do that and file nothing" in e.UNCLEAR.format(**f, note="") and '"touch the key"' in e.STALE.format(**f, note="")
-    assert '"touch the key"' in e.STAGE.format(**f, note="") and "on micro" in e.STAGE.format(**f, note="")
-    assert e.MESSAGE.format(**f, note="step 1 done") == '[errands] Ben, on your errand ab12 at micro ("touch the key"): step 1 done'
-    assert "Ben: which key?." in e.UNCLEAR.format(**f, note=" Ben: which key?.") and "errands add" in e.UNCLEAR.format(**f, note="")
+    assert '"touch the key"' in e.STAGE.format(**f, note="") and "on laptop" in e.STAGE.format(**f, note="")
+    assert e.MESSAGE.format(**f, note="step 1 done") == '[errands] The user, on your errand ab12 at laptop ("touch the key"): step 1 done'
+    assert "The user: which key?." in e.UNCLEAR.format(**f, note=" The user: which key?.") and "errands add" in e.UNCLEAR.format(**f, note="")
     ms_ = {"": (d.HOST, None)}
     es = [dict(x, _m="") for x in e.gather()[1] if x["id"]]
     r1 = e.close_one(es[0], ms_, "all good", True, quiet=True); r2 = e.close_one(es[1], ms_, "", False, quiet=True)
     assert r1.startswith("done ") and "told the " in r1 and r2.startswith("dropped "), (r1, r2)
     assert not os.listdir(e.DIR) and sent[-1][3].endswith("-- all good") and len(sent) == 2, sent
-    # --from (Ben 2026-12-06: "active at some date in the future, so they don't appear before they are relevant"):
+    # --from: an errand that becomes relevant at a date ahead:
     # hidden from the list and the screen until then, named on a "later" line; done/drop still find it
     with contextlib.redirect_stdout(io.StringIO()):
         e.add(["--done-if", "ok", "--at", d.HOST, "--from", "2999-01-02", "renew", "the", "cert"]); e.add(["--done-if", "ok", "--at", d.HOST, "--from", "2000-01-01", "past", "one"])
@@ -268,7 +284,7 @@ try:
     with contextlib.redirect_stdout(io.StringIO()), contextlib.suppress(SystemExit):
         e.add(["--done-if", "ok", "--at", d.HOST, "--from", "next tuesday", "x"])
     assert not os.listdir(e.DIR), "an unreadable --from files nothing"
-    # p goes back (Ben 2026-12-07: "no option to go back and re-answer a previous question"): closed errands are
+    # p goes back: closed errands are
     # kept in a history; reopen files one again as it was, and one marked done tells its agent
     hist = e.history("errands")
     assert [h["closed"] for h in hist][:2] == ["done", "dropped"] and hist[0]["errand"]["id"] and "_closed" not in hist[0]["errand"], hist

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""errands: what you have to do yourself, at a particular machine, on every machine herdr reaches (decide's sibling:
+"""errands: what you have to do yourself, at a particular machine, on every machine decide reaches (decide's sibling:
 decide is for your decisions, errands for your hands).
 
   errands [--here]            the screen: each errand in turn (this machine's first; --here: only those): done, skip,
@@ -11,28 +11,29 @@ decide is for your decisions, errands for your hands).
   errands add --at HOST --done-if TEXT [--why TEXT] [--task ID] [--from WHEN] [--again] [--no-page] [--only-human WHY] [--link URL [--browser NAME] [--point "TEXT|LABEL"]... [--js CODE|@FILE]]... WHAT
                               an agent: you must do WHAT at HOST (or said you will when you are there). First check
                               the machine's logs and state yourself: file only what a person must do or judge.
-                              --done-if: what he sees when it worked ("the dock's lights go green"), so he can't
-                              read a side remark as the task. Refused: an $OPS/*.sh it names that doesn't exist, a
+                              --done-if: what they see when it worked ("the dock's lights go green"), so they can't
+                              read a side remark as the task. Refused: a script (*.sh) it names that doesn't exist, a
                               near-copy of an open errand of yours (--again files it anyway), steps left out ("> ... >"),
                               and a web page (an admin, console, dashboard, web app, sheet) with no address: --link it
-                              (--no-page: none is involved). Also refused: work on a page an agent can do once he is
-                              signed in (note, copy, compare, fill, create...) with nothing only he can give: drive it,
+                              (--no-page: none is involved). Also refused: work on a page an agent can do once they are
+                              signed in (note, copy, compare, fill, create...) with nothing only they can give: drive it,
                               and file the sign-in or approval with `tabs look` + `tabs wait`; --only-human WHY when an
                               agent can't. WHAT stands alone at that machine: which device or page,
                               every step, what to tell you after. --link: the
                               page it happens on; the screen opens it in that browser when you choose it, the --point
                               targets marked by point-here ("css:SELECTOR|LABEL" for a selector), so no tab waits open.
                               --js: JavaScript run in the page as it opens, fill(FIELD, VALUE) in scope (FIELD a label,
-                              placeholder, name or "css:SELECTOR"): the form filled for him; leave submitting to him.
+                              placeholder, name or "css:SELECTOR"): the form filled for them; leave submitting to them.
                               --link again for another page (each --browser/--point/--js belongs to the --link before it).
                               --from 2026-12-09 or "2026-12-09 09:00": hidden until then, when it becomes relevant
   errands done ID [NOTE]      done: removes it and tells the agent that filed it (a prompt), NOTE included
   errands drop ID [REASON]    no longer needed: removes it without telling anyone
 
 One JSON file per errand in ~/.local/state/errands/ on the filing agent's machine. Scripts waiting for you: each
-*.sh in $ERRANDS_SCRIPTS (default $OPS) with a `# NEEDS-BEN: why` line and no .log beside it yet (the script writes
-its .log when it runs); its OPS_FROM= line names the agent its outcome goes to, as an errand's filer. Standard
-library; shares decide.py's machine list and prompt.
+*.sh in $ERRANDS_SCRIPTS (else $OPS, else ~/.local/state/ops) with a `# NEEDS-HUMAN: why` line and no .log beside it
+yet (the script writes its .log when it runs); its OPS_FROM=<machine>:<pane> line names the agent its outcome goes
+to, as an errand's filer. ERRANDS_STRICT=0 turns add's refusals into warnings. Standard library; shares decide.py's
+machine list and prompt.
 """
 import contextlib, json, os, re, shlex, shutil, subprocess, sys, textwrap, time
 from decide import relayed, relay_bundle, relay_op, browse, remember, history, HOST, STATE_ROOT, from_time, later, when, machines, submit, git_repo, whoami, jump, key, prompt, curses
@@ -40,18 +41,19 @@ from decide import relayed, relay_bundle, relay_op, browse, remember, history, H
 DIR = os.path.join(STATE_ROOT, "errands")
 WEB = re.compile(r"\b(admin|console|dashboard|web ?app|website|portal|spreadsheet|(?<!-)sheet|settings page|account page|web page)\b", re.I)
 URL = re.compile(r"https?://|\b\d+\.\d+\.\d+\.\d+\b|\b[\w-]+\.(com|org|net|io|dev|app|city|ai|co)\b")
-# Ben 2026-12-11: "i generally want the agent to steer as much as possible and me just to handle logins and approvals".
-# On a page, work an agent can do once he is signed in (read, note, copy, compare, fill, create) with nothing only he
-# can give (a sign-in, a payment, an approval, his own words or judgment, a device in his hands, a script he runs).
+# The agent steers the page; the person only signs in and approves. On a page, work an agent can do once they are
+# signed in (read, note, copy, compare, fill, create) with nothing only they can give (a sign-in, a payment, an
+# approval, their own words or judgment, a device in their hands, a script they run). English heuristics: a wording
+# they don't know passes, and ERRANDS_STRICT=0 turns every refusal into a warning.
 DOABLE = re.compile(r"\b(note (its|the|down)|copy (the|its)|look up|find (the|its)|read off|compare|tell me (which|what|the|whether|if|its)|"
                     r"a screenshot|fill (in )?(the|its)|(create|add|make) (the|a|an) (group|user|account|entry|record|row|token|key|"
                     r"webhook|product|price|member)|check (that|whether|if|its|the)|turn (it )?on|switch (it )?(on|off)|set (the|its) )", re.I)
 HUMAN = re.compile(r"\b(sign(ed|ing)? ?in|log(ged)? ?in|2fa|mfa|password|passkey|captcha|identity|selfie|pay(ment)?|card|billing|"
                    r"approve|send for signature|signature|terms|agree|unplug|plug|remote|phone|on the tv|play|feel|ugly|confusing|"
-                   r"awkward|your own|typed by you|yourself|in your name|judge|decide|run:?\s|\$OPS|ops @?[\w-]+)\b", re.I)
-STEER = ("drive the page yourself (browser-steering; `tabs use` for your tab) and file only what is his: a sign-in, an "
-         "approval, a payment (`tabs look TAB \"sign in\"`, then `tabs wait TAB` in the background: it returns when he is "
-         "through)")
+                   r"awkward|your own|typed by you|yourself|in your name|judge|decide|run:?\s|\w+\.sh)\b", re.I)
+STEER = ("drive the page yourself (the browser-steering skill, if installed; `tabs use` for your tab) and file only what "
+         "is theirs: a sign-in, an approval, a payment (`tabs look TAB \"sign in\"`, then `tabs wait TAB` in the "
+         "background: it returns when they are through)")
 ELIDED = re.compile(r"(>|->)\s*(\.\.\.|…)\s*(>|->)")
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
 # Runs here or over ssh: this machine's errands and waiting scripts, as JSON.
@@ -63,36 +65,44 @@ def GONE(text):   # the scripts a text names ($OPS/x.sh, ~/..., /...) that don't
     ps = [re.sub(r"^\$\{?OPS\}?", base, os.path.expanduser(p)) for p in ps]
     return [p for p in ps if p.startswith("/") and not os.path.exists(p)]
 def FROM(body):
-    """The pane its OPS_FROM names, wherever it is set (in an if, "${OPS_FROM:-w2:pA}"). A default that names a repo
-    ("${HERDR_PANE_ID:-beast-arch:station-maintenance}", Ben 2026-12-10: no way to message about it): that repo's agent here."""
+    """[pane, connector] of the agent its OPS_FROM names, wherever it is set (in an if, "${OPS_FROM:-w2:pA}"): a herdr
+    pane (w2:pA) or a tmux one (%3), either after "MACHINE:"; or a repo ("${HERDR_PANE_ID:-desk:myrepo}"): the agent
+    here working in that repo, as a decide-connector-* on PATH reports it. ["", ""] when none is found."""
     f = re.search(r"(?:^|[\s;(])OPS_FROM=(\S+)", body, re.M)
-    if not f: return ""
-    p = re.search(r"(?:[\w.-]+:)?w\w+:p\w+", f.group(1))
-    if p: return p.group(0)
+    if not f: return ["", ""]
+    for pat, via in ((r"(?:[\w.-]+:)?w\w+:p\w+", "herdr"), (r"(?:[\w.-]+:)?%\d+", "tmux")):
+        p = re.search(pat, f.group(1))
+        if p: return [p.group(0), via]
     d = re.search(r":-([^}]+)\}", f.group(1))
     repo = (d.group(1) if d else f.group(1)).split(":")[-1]
-    try:
-        import subprocess
-        r = subprocess.run([os.path.expanduser("~/.local/bin/herdr"), "agent", "list"], capture_output=True, text=True, timeout=5)
-        ags = json.loads(r.stdout)["result"]["agents"]
-    except Exception:
-        return ""
-    return next((a["pane_id"] for a in ags if os.path.basename(a.get("cwd") or "") == repo), "")
+    import subprocess
+    cs = {}
+    for d in os.environ.get("PATH", "").split(os.pathsep) + [os.path.expanduser("~/.local/bin")]:
+        for x in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+            if x.startswith("decide-connector-"): cs.setdefault(x[17:], os.path.join(d, x))
+    for c in sorted(cs, key=lambda c: (c != "herdr", c)):
+        try:
+            r = subprocess.run([cs[c], "agents"], capture_output=True, text=True, timeout=10)
+            hit = next((a["id"] for a in json.loads(r.stdout) if os.path.basename(a.get("cwd") or "") == repo), "")
+        except Exception:
+            continue
+        if hit: return [hit, c]
+    return ["", ""]
 st = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
 out = {"errands": [], "scripts": []}
-ops = os.environ.get("ERRANDS_SCRIPTS") or os.environ.get("OPS")
+ops = os.environ.get("ERRANDS_SCRIPTS") or os.environ.get("OPS") or os.path.expanduser("~/.local/state/ops")
 for f in glob.glob(os.path.join(st, "errands", "*.json")):
     try: e = json.load(open(f, encoding="utf-8"))
     except (OSError, ValueError): continue
     e["_gone"] = GONE(e.get("what", ""))
     out["errands"].append(e)
-for s in sorted(glob.glob(os.path.join(ops, "*.sh")) if ops else []):
+for s in sorted(glob.glob(os.path.join(ops, "*.sh"))):
     try: body = open(s, encoding="utf-8", errors="replace").read()
     except OSError: continue
-    m = re.search(r"^# NEEDS-BEN: *(.*)$", body, re.M)
+    m = re.search(r"^# NEEDS-(?:HUMAN|BEN): *(.*)$", body, re.M)   # NEEDS-BEN: an older spelling
     if m and not os.path.exists(s[:-3] + ".log"):
         out["scripts"].append(["~" + s[len(os.path.expanduser("~")):] if s.startswith(os.path.expanduser("~") + "/") else s,
-                               m.group(1).strip(), FROM(body)])
+                               m.group(1).strip(), *FROM(body)])
 print(json.dumps(out))
 '''
 
@@ -115,19 +125,20 @@ def gather():
         if got is None:
             off.append(ms[m][0]); continue
         items += [dict(e, _m=m) for e in got["errands"]]
-        items += [script_item(m, ms, s, w, f) for s, w, f in got["scripts"]]
+        items += [script_item(m, ms, s, w, f, *v[:1]) for s, w, f, *v in got["scripts"]]
     return ms, items, off
 
 
-def script_item(m, ms, s, why, ops_from):
-    """A waiting script as an errand. Its OPS_FROM is "PANE" (an agent on the script's machine) or "MACHINE:PANE":
-    that agent is its filer, told its outcome like an errand's. _am: the agent's machine (None: not reachable)."""
+def script_item(m, ms, s, why, ops_from, via="herdr"):
+    """A waiting script as an errand. Its OPS_FROM is "PANE" (an agent on the script's machine) or "MACHINE:PANE",
+    reached through connector via: that agent is its filer, told its outcome like an errand's. _am: the agent's
+    machine (None: not reachable)."""
     e = {"id": "", "at": ms[m][0], "what": f"run {s}", "why": why, "_m": m, "script": s, "ops_from": ops_from,
          "agent": {"repo": "script", "machine": ms[m][0]}, "_am": m}
     if ops_from:
-        name, pane = ops_from.split(":", 1) if ops_from.count(":") >= 2 else (ms[m][0], ops_from)
+        name, pane = ops_from.split(":", 1) if ops_from.count(":") > (via == "herdr") else (ms[m][0], ops_from)
         e["_am"] = next((k for k, v in ms.items() if v[0] == name), None)
-        e["agent"] = {"repo": "script", "machine": name, "pane": pane, "via": "herdr"}
+        e["agent"] = {"repo": "script", "machine": name, "pane": pane, "via": via}
     return e
 
 
@@ -206,28 +217,28 @@ def show(here=False):
         print("\n" + HOWTO)
 
 
-STALE = ("[errands] Ben flagged your errand {id} at {at} as stale: \"{what}\". It is off his list now. If it is still "
+STALE = ("[errands] The user flagged your errand {id} at {at} as stale: \"{what}\". It is off their list now. If it is still "
          "needed, file it again as it stands now (`errands add`); if not, nothing to do.{note}")
-STAGE = ("[errands] Ben is about to do your errand {id} at {at}: \"{what}\". Stage it for him now on {at}: open what it "
+STAGE = ("[errands] The user is about to do your errand {id} at {at}: \"{what}\". Stage it for them now on {at}: open what it "
          "needs in the right browser profile or app (the exact page, signed in where you can, fields filled as far as you "
          "may), or re-stage it if it was closed, then say in your reply that it is ready and where.{note}")
-MESSAGE = "[errands] Ben, on your errand {id} at {at} (\"{what}\"): {note}"
-STALE_S = ("[ops] Ben flagged your script {script} at {at} as stale. Check whether it is still needed: if not, delete it "
+MESSAGE = "[errands] The user, on your errand {id} at {at} (\"{what}\"): {note}"
+STALE_S = ("[ops] The user flagged your script {script} at {at} as stale. Check whether it is still needed: if not, delete it "
            "(or write its .log saying why); if it is, rewrite it as things stand now.{note}")
-MESSAGE_S = "[ops] Ben, on your script {script} at {at}: {note}"
-UNCLEAR_S = ("[ops] Ben couldn't run your script {script} at {at} from what it says.{note} Make its # NEEDS-BEN line say "
-             "exactly what he must do and have ready (which password, key or device), and what it will ask him.")
-UNCLEAR = ("[errands] Ben couldn't do your errand {id} at {at} from its instructions: \"{what}\".{note} It is off his "
-           "list now. His note comes first: if it asks you to do it yourself (steer the browser, automate it), do that and "
+MESSAGE_S = "[ops] The user, on your script {script} at {at}: {note}"
+UNCLEAR_S = ("[ops] The user couldn't run your script {script} at {at} from what it says.{note} Make its # NEEDS-HUMAN "
+             "line say exactly what they must do and have ready (which password, key or device), and what it will ask "
+             "them.")
+UNCLEAR = ("[errands] The user couldn't do your errand {id} at {at} from its instructions: \"{what}\".{note} It is off "
+           "their list now. Their note comes first: if it asks you to do it yourself (steer the browser, automate it), do that and "
            "file nothing. Otherwise file it again with `errands add`, rewritten so it stands alone at that machine (exact "
-           "steps, paths, URLs, everything his note says is missing, what to tell you after).")
+           "steps, paths, URLs, everything their note says is missing, what to tell you after).")
 
 
 def tui(scr, here=False, back=0):
-    """Every errand in turn, this machine's first (Ben 2026-12-05: "a tui that traverses a list of requests similar to
-    decide"). Done, skip, stale and unclear (each prompts the agent and moves on), drop, open the agent's chat.
-    p goes back one (Ben 2026-12-07: "no option to go back"), past this run's into the ones closed before (the history):
-    a closed one can be reopened. back: start that many back (errands again)."""
+    """Every errand in turn, this machine's first, like decide's screen. Done, skip, stale and unclear (each prompts
+    the agent and moves on), drop, open the agent's chat. p goes back one, past this run's into the ones closed before
+    (the history): a closed one can be reopened. back: start that many back (errands again)."""
     import threading
     curses.curs_set(0)
     curses.use_default_colors()
@@ -246,7 +257,7 @@ def tui(scr, here=False, back=0):
         def run():
             try:
                 r = fn()
-            except Exception as x:   # the pane is gone, herdr is down: say so in the log, never crash the screen
+            except Exception as x:   # the pane is gone, its connector is down: say so in the log, never crash the screen
                 r = f"failed ({x})"
             with lock:
                 log.append(f"{what}: {r}")
@@ -266,8 +277,8 @@ def tui(scr, here=False, back=0):
         return f"told {who(e)}"
 
     def send_back(e, text):
-        """Stale or unclear: an errand leaves Ben's list as it goes back, so he never meets it again before the agent's
-        rewrite (Ben 2026-12-10: "still getting repeat errands"); r reopens it. A script stays until its .log."""
+        """Stale or unclear: an errand leaves the list as it goes back, so the person never meets it again before the
+        agent's rewrite; r reopens it. A script stays until its .log."""
         if e["id"]:
             close_one(e, ms, "", False, quiet=True)
         return tell(e, text)
@@ -391,7 +402,7 @@ def tui(scr, here=False, back=0):
                     e["_closed"], e["_closed_at"] = "sent back", time.strftime("%Y-%m-%dT%H:%M:%S%z")
             elif k == "u":
                 note = prompt(scr, "What is missing (Enter to skip): ")
-                bg(f"{e['id'] or e['script']} unclear", lambda e=e, f=fill, note=note: send_back(e, globals()["UNCLEAR" + S].format(**f, note=f" Ben: {note}" + ("" if note[-1] in ".?!" else ".") if note else "")))
+                bg(f"{e['id'] or e['script']} unclear", lambda e=e, f=fill, note=note: send_back(e, globals()["UNCLEAR" + S].format(**f, note=f" The user: {note}" + ("" if note[-1] in ".?!" else ".") if note else "")))
                 if e["id"]:
                     e["_closed"], e["_closed_at"] = "sent back", time.strftime("%Y-%m-%dT%H:%M:%S%z")
             elif k == "m":
@@ -455,6 +466,14 @@ def task_of(e):
     return e.get("task") or f"errand {e['id']}"
 
 
+def refuse(why):
+    """One of add's checks failed: exit with why, or with ERRANDS_STRICT=0 a warning and the errand is filed anyway."""
+    if os.environ.get("ERRANDS_STRICT", "1") == "0":
+        print("warning: " + why, file=sys.stderr)
+    else:
+        sys.exit(why)
+
+
 def file_errand(at, what, why="", **extra):
     """Write an errand file for this agent (tabs adds "tab"); the errand."""
     e = {"id": os.urandom(2).hex(), "at": at, "what": what, "why": why,
@@ -495,27 +514,27 @@ def add(args):
     if not at or not what:
         sys.exit(__doc__)
     what = " ".join(what)
-    if not (done_if or "").strip():   # 2026-12-08: "(a new terminal opens there)" was read as the task itself
-        sys.exit('errands add: --done-if TEXT is required: what Ben sees when it worked ("the dock\'s lights go green", '
-                 '"the script\'s log ends with ok"), so a side remark is never read as the task')
-    if ELIDED.search(what):   # Ben 2026-12-10: "Tailscale admin -> Machines -> ... -> Remove" sent back as unclear
-        sys.exit('errands add: "> ... >" leaves out steps: write every click, as he will see it')
+    if not (done_if or "").strip():   # without it, a side remark ("a new terminal opens there") is read as the task
+        refuse('errands add: --done-if TEXT is required: what the person sees when it worked ("the dock\'s lights go green", '
+               '"the script\'s log ends with ok"), so a side remark is never read as the task')
+    if ELIDED.search(what):
+        refuse('errands add: "> ... >" leaves out steps: write every click, as they will see it')
     if not (ls or no_page or what.startswith("Look at the tab") or URL.search(what)) and WEB.search(what + " " + why):
-        # Ben 2026-12-10: "Web app review" with no address, "Tailscale admin", "TMDB API application": he had to ask where
-        sys.exit("errands add: it happens on a web page but gives no address: --link URL (or the URL in the text). "
-                 "--no-page if no page is involved after all")
+        refuse("errands add: it happens on a web page but gives no address: --link URL (or the URL in the text). "
+               "--no-page if no page is involved after all")
     on_page = ls or not no_page and (URL.search(what) or WEB.search(what + " " + why))
     if on_page and not only and DOABLE.search(what):
-        if not HUMAN.search(what):   # calibrated on 61 errands: refuses bc7b (create a group, fill a sheet), 1def (read a console)
-            sys.exit(f'errands add: "{DOABLE.search(what).group(0).strip()}" on a page is work you can do: {STEER}. '
-                     'If you can\'t (no browser you may drive at that machine, or it needs his words or judgment): '
-                     '--only-human "why", shown on his card')
-        print(f"errands add: NOTE: the page part (\"{DOABLE.search(what).group(0).strip()}\") is yours: {STEER}",
-              file=sys.stderr)
+        if not HUMAN.search(what):
+            refuse(f'errands add: "{DOABLE.search(what).group(0).strip()}" on a page is work you can do: {STEER}. '
+                   'If you can\'t (no browser you may drive at that machine, or it needs their words or judgment): '
+                   '--only-human "why", shown on the card')
+        else:
+            print(f"errands add: NOTE: the page part (\"{DOABLE.search(what).group(0).strip()}\") is yours: {STEER}",
+                  file=sys.stderr)
     ns = {}
     exec(PROBE.split("ops = os.environ")[0], ns)
-    if gone := ns["GONE"](what):   # 2026-12-08: an errand pointed at a script deleted 10 minutes before
-        sys.exit(f"errands add: {', '.join(gone)} doesn't exist: write the script first, or fix the path")
+    if gone := ns["GONE"](what):
+        refuse(f"errands add: {', '.join(gone)} doesn't exist: write the script first, or fix the path")
     import difflib
     me = whoami()[1]
     for f in [] if again else os.listdir(DIR) if os.path.isdir(DIR) else []:
@@ -523,8 +542,9 @@ def add(args):
             o = json.load(open(os.path.join(DIR, f), encoding="utf-8"))
             if o["agent"].get("pane") == me and o["at"] == at and \
                     difflib.SequenceMatcher(None, o["what"].lower(), what.lower()).ratio() > 0.8:
-                sys.exit(f"errands add: your open errand {o['id']} asks nearly the same: \"{o['what']}\". Ben would "
-                         f"answer it twice. Keep it, or `errands drop {o['id']}` and file this; --again files both")
+                refuse(f"errands add: your open errand {o['id']} asks nearly the same: \"{o['what']}\". They would "
+                       f"answer it twice. Keep it, or `errands drop {o['id']}` and file this; --again files both")
+                break
     extra = {"task": task, "done_if": done_if} if task else {"done_if": done_if}
     if only:
         extra["only_human"] = only
@@ -540,7 +560,7 @@ def add(args):
         extra.update({"link": links[0]} if len(links) == 1 else {"links": links})
     e = file_errand(at, what, why, **extra)
     print(f"errand {e['id']}: at {at}: {e['what']}" + (f"\nhidden until {e['from']}" if frm else "") + "".join(
-          f"\nlink: {u}, opened (and marked) when Ben chooses it; after, `tabs use --browser {b or 'NAME'} "
+          f"\nlink: {u}, opened (and marked) when the user chooses it; after, `tabs use --browser {b or 'NAME'} "
           f"--task \"{task_of(e)}\" --for link {u}` is that tab" for u, b, *_ in ls))
 
 
@@ -574,9 +594,9 @@ def close_one(e, ms, note, tell, quiet=False):
     pane = e["agent"].get("pane")
     if tell and pane:
         try:
-            submit(m, pane, via=e["agent"].get("via") or "herdr", ms=ms, text=f"[errands] Ben did errand {eid} at {e['at']}: {e['what']}" + (f" -- {note}" if note else ""))
+            submit(m, pane, via=e["agent"].get("via") or "herdr", ms=ms, text=f"[errands] The user did errand {eid} at {e['at']}: {e['what']}" + (f" -- {note}" if note else ""))
             print_(f"done {eid}; told {who(e)}")
-        except Exception as x:  # the pane is gone, or herdr is down: the errand is closed anyway
+        except Exception as x:  # the pane is gone, or its connector is down: the errand is closed anyway
             print_(f"done {eid}; could not tell its agent ({x})")
     else:
         print_(f"{'done' if tell else 'dropped'} {eid}")
@@ -584,12 +604,12 @@ def close_one(e, ms, note, tell, quiet=False):
 
 
 def script_done(e, ms, note="", kind="skipped"):
-    """A waiting script's outcome (Ben ran it, won't, or it's no longer needed) into its .log, which takes it off the
+    """A waiting script's outcome (the user ran it, won't, or it's no longer needed) into its .log, which takes it off the
     list, and the agent in its OPS_FROM told (not for dropped). Without OPS_FROM the log is all there is. A message."""
     s = e["script"]
-    text = ({"ran": "RAN: Ben says he ran this script; this log is not its output",
-             "skipped": "SKIPPED: Ben chose not to run this script",
-             "dropped": "DROPPED: Ben marked this script no longer needed"}[kind]
+    text = ({"ran": "RAN: the user says they ran this script; this log is not its output",
+             "skipped": "SKIPPED: the user chose not to run this script",
+             "dropped": "DROPPED: the user marked this script no longer needed"}[kind]
             + f" (errands, {time.strftime('%Y-%m-%d %H:%M')})" + (f": {note}" if note else "") + "\n")
     log, m = s[:-3] + ".log", e["_m"]
     if relayed(m, ms):
@@ -608,7 +628,7 @@ def script_done(e, ms, note="", kind="skipped"):
     if e.get("_am") is None:
         return f"off the list; its agent is on {a['machine']}, which isn't reachable from here"
     did = "ran" if kind == "ran" else "won't run"   # outside the f-string: a quote of the other kind in one needs 3.12
-    submit(e["_am"], a["pane"], via="herdr", ms=ms, text=f"[ops] Ben {did} {s}"
+    submit(e["_am"], a["pane"], via=a.get("via") or "herdr", ms=ms, text=f"[ops] The user {did} {s}"
            + (f": {note}" if note else "") + f". Its log says so: {log}")
     return f"off the list; told the agent in {a['pane']}"
 
@@ -632,8 +652,8 @@ def reopen(e, ms):
             fh.write(body)
     pane = e["agent"].get("pane")
     if was == "done" and pane:
-        submit(m, pane, via=e["agent"].get("via") or "herdr", ms=ms, text=f"[errands] Ben reopened errand {e['id']} at "
-               f"{e['at']}: not done after all, ignore the earlier \"Ben did\": {e['what']}")
+        submit(m, pane, via=e["agent"].get("via") or "herdr", ms=ms, text=f"[errands] The user reopened errand {e['id']} at "
+               f"{e['at']}: not done after all, ignore the earlier \"The user did\": {e['what']}")
         return f"reopened; told {who(e)}"
     return "reopened"
 

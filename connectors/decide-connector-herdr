@@ -4,9 +4,10 @@
 The connector interface (any executable named decide-connector-NAME on PATH; JSON or text on stdout, exit 1 on failure):
   whoami                  the id of the agent this process runs in (from its environment), or exit 1
   machines                [{"name", "ssh"}]: machines this tool knows (decide's machines file comes first)
-  agents                  [{"id", "name", "agent", "state", "seq", "asked_in_prose"}] on this machine. state: idle |
-                          working | blocked | done | unknown. seq changes whenever the agent's state does.
-                          asked_in_prose: it ended its turn asking a question in prose (decide nudges it to restate)
+  agents                  [{"id", "name", "agent", "state", "seq", "asked_in_prose", "cwd"}] on this machine. state:
+                          idle | working | blocked | done | unknown. seq changes whenever the agent's state does.
+                          asked_in_prose: it ended its turn asking a question in prose (decide nudges it to restate).
+                          cwd (optional): its folder, so a script's OPS_FROM can name the agent by its repo
   prompt ID TEXT          send TEXT to agent ID as a prompt (submitted)
   keys ID KEY...          press keys in agent ID (digits, tab, enter, ...)
   text ID TEXT            type TEXT into agent ID without submitting
@@ -53,7 +54,7 @@ def agents():
     ws = {w["workspace_id"]: w.get("label") or w["workspace_id"]
           for w in json.loads(herdr("workspace", "list"))["result"]["workspaces"]}
     return [{"id": a["pane_id"], "name": ws.get(a.get("workspace_id"), a.get("workspace_id")), "agent": a.get("agent"),
-             "state": a.get("agent_status") or "unknown", "seq": a.get("state_change_seq"),
+             "state": a.get("agent_status") or "unknown", "seq": a.get("state_change_seq"), "cwd": a.get("cwd"),
              # herdr-queues marks an agent whose last turn ended in a question (❓)
              "asked_in_prose": bool((a.get("tokens") or {}).get("queues_asks")) and a.get("agent") == "claude"}
             for a in ags if not (a.get("tokens") or {}).get("queues_heading_for")]   # herdr-queues' heading rows

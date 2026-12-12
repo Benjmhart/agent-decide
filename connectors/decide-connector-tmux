@@ -23,15 +23,15 @@ def tmux(*args, timeout=5):
 def agents():
     out = []
     try:
-        rows = tmux("list-panes", "-a", "-F", "#{pane_id}\t#{pane_current_command}\t#{session_name}:#{window_name}")
+        rows = tmux("list-panes", "-a", "-F", "#{pane_id}\t#{pane_current_command}\t#{session_name}:#{window_name}\t#{pane_current_path}")
     except RuntimeError:   # no tmux server: no agents
         return out
     for ln in rows.splitlines():
-        pid, cmd, name = (ln.split("\t") + ["", ""])[:3]
+        pid, cmd, name, cwd = (ln.split("\t") + ["", "", ""])[:4]
         if cmd in AGENTS:
             screen = tmux("capture-pane", "-p", "-t", pid)
             out.append({"id": pid, "name": name, "agent": cmd, "state": "unknown",
-                        "seq": hashlib.sha1(screen.encode()).hexdigest()[:12], "asked_in_prose": False})
+                        "seq": hashlib.sha1(screen.encode()).hexdigest()[:12], "asked_in_prose": False, "cwd": cwd})
     return out
 
 
