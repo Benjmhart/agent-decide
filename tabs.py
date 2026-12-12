@@ -36,7 +36,7 @@ the title (or its start) of a tab the browser's own start script opens to mark w
 the browser was started some other way, and nothing opens, claims, closes or activates a tab in it. Owners are kept
 in ~/.local/state/tabs/owners.json. Standard library only.
 """
-import base64, contextlib, glob, json, os, re, shlex, socket, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
+import base64, contextlib, glob, html, json, os, re, shlex, socket, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 import at_desk
 try:
     import fcntl
@@ -78,9 +78,12 @@ def cdp(port, path, method="GET"):
 def pages(port):
     """The browser's tabs (pages, not workers or extensions), or None when it can't be reached."""
     try:
-        return [t for t in json.loads(cdp(port, "/json/list")) if t.get("type") == "page"]
+        ts = [t for t in json.loads(cdp(port, "/json/list")) if t.get("type") == "page"]
     except (OSError, ValueError):
         return None
+    for t in ts:  # some sites escape their <title> twice: the tab shows "&amp;"
+        t["title"] = html.unescape(t.get("title", ""))
+    return ts
 
 
 def is_sentinel(p, sent):
