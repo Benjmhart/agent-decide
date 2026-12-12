@@ -5,19 +5,19 @@
   decide ask          an agent: its question for you, JSON on stdin (decide schema shows the format)
   decide again        the screen over your earlier answers, newest first: answer one again (p in the screen does too)
   decide schema       the JSON format
-  decide done         an agent: its question was settled another way (Ben answered in the chat): remove it
+  decide done         an agent: its question was settled another way (you answered in the chat): remove it
   decide hooks [remove]   Claude Code's AskUserQuestion hooks in ~/.claude/settings.json (its questions show up too)
   decide pre|post     run by those hooks
   decide relay TARGET...           one round: TARGET's answers for this machine applied, this machine's questions and
                                    errands pushed to it (a machine TARGET can't ssh to; it only connects out)
-  decide relay install TARGET...   that every minute (a systemd user timer)
+  decide relay install TARGET...   that every minute (a systemd user timer; without systemd, a crontab line)
 
 decide reads no screen and runs no model: it shows only the question files agents write (one per pane, in
 ~/.local/state/decide/). Machines: ~/.config/decide/machines ("name ssh-target" per line), else what the connectors
 know. Agents: through connectors, executables named decide-connector-NAME on PATH (herdr and tmux ship here; the
-interface is in connectors/decide-connector-herdr). Standard library only.
+interface is in connectors/decide-connector-herdr). Standard library only, Python 3.10+.
 """
-import contextlib, datetime, glob, json, os, re, shlex, socket, subprocess, sys, textwrap, time
+import contextlib, datetime, glob, json, os, re, shlex, shutil, socket, subprocess, sys, textwrap, time
 from concurrent.futures import ThreadPoolExecutor
 try:
     import curses
@@ -31,7 +31,7 @@ MACHINES_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expand
 PREFIX = "decide-connector-"
 
 
-# --- the registry: machines from a file, agents through connectors (Ben 2026-12-05: decide needs no herdr) ---------
+# --- the registry: machines from a file, agents through connectors (decide needs no particular multiplexer) ---------
 # A connector is any executable named decide-connector-NAME on PATH (connectors/decide-connector-herdr describes the
 # interface). decide runs it on the agent's own machine, over ssh for another.
 def connectors():
@@ -131,7 +131,7 @@ def rest(scr):
 def key(scr, paste=False):
     """One key as a name or a character; None when the screen's timeout passes first. A paste (keys already queued
     behind this one) is never keys: dropped, or with paste=True (a typed line) all of it as text, newlines as spaces
-    (Ben 2026-12-10: a pasted Google Admin error marked two errands done, its lines sent as his notes)."""
+    (a pasted multi-line error must not press keys, nor send its lines as notes)."""
     try:
         c = scr.get_wch()
     except curses.error:
@@ -194,8 +194,7 @@ def prompt(scr, label):
 
 
 def browse(scr, title, lines, sel=0):
-    """Every open ask on one screen, one line each (Ben 2026-12-09: "browse the different asks rather than just run
-    through them linearly"): ↑/↓ move, Enter opens the chosen one, Tab/Esc/q goes back. Its index, or None."""
+    """Every open ask on one screen, one line each, to pick any rather than go through them in order: ↑/↓ move, Enter opens the chosen one, Tab/Esc/q goes back. Its index, or None."""
     if not lines:
         return None
     sel = max(0, min(sel, len(lines) - 1))
@@ -221,38 +220,39 @@ def browse(scr, title, lines, sel=0):
             return None
 
 
-# --- decide (Ben 2026-11-30): every agent's pending decision, on every machine, answered from one screen ------------
+# --- decide: every agent's pending decision, on every machine, answered from one screen ------------
 # decide reads no screen and runs no model: it shows only question files the agents wrote, one per pane, in
 # ~/.local/state/decide/. An agent writes one with `decide ask` (JSON on stdin: task, context, questions);
 # Claude Code's AskUserQuestion writes one through a hook (`decide hooks`). An agent that asked in prose is prompted
 # to restate it that way. Answers go back by the agent's own selector (keys, while its AskUserQuestion is open) or as
 # a prompt, and the file is removed.
 DECIDE_DIR = os.path.join(STATE_ROOT, "decide")
-DECIDE_ASK = ("[decide] Ben answers questions from one screen now. Your last reply looked like a question to him. If it "
-              "isn't a decision he must make now (a list of what still waits on him, something only he can do: file that "
-              "with `errands add`, an offer for later such as \"if X, tell me\", or a question he has already answered), "
-              "file nothing: say in one line that you have no question for him, and end your turn. Otherwise restate it as "
+DECIDE_ASK = ("[decide] The user answers questions from one screen now. Your last reply looked like a question to them. "
+              "If it isn't a decision they must make now (a list of what still waits on them, something only they can do: "
+              "file that with `errands add`, an offer for later such as \"if X, tell me\", or a question they have already "
+              "answered), file nothing: say in one line that you have no question for them, and end your turn. Otherwise restate it as "
               "a decide question: pipe JSON into `decide ask` (run `decide schema` for the format: the task's number and "
               "name, 2-4 sentences of context, each question with its options and your recommendation). In your reply, "
               "write the same question out in full too (what happened, the options and their tradeoffs, your "
-              "recommendation), so he can answer in your chat; don't just point him to decide. Then end your turn.")
+              "recommendation), so they can answer in your chat; don't just point them to decide. Then end your turn.")
 DECIDE_SCHEMA = """{"task": {"id": "story 0.15", "title": "macOS support"},
- "context": "2-4 sentences: what happened, why it needs Ben, what each choice costs.",
+ "context": "2-4 sentences: what happened, why it needs the user, what each choice costs.",
  "questions": [{"header": "0.15 AC7", "question": "How should 0.15 close?", "multiSelect": false,
    "options": [{"label": "Merge, route to 0.21", "description": "Ships today; the flaky test moves to 0.21", "recommended": true},
                {"label": "Hold 0.15 for green", "description": "Clean close, but blocks 0.16 a day or more"}]}],
  "link": {"url": "optional: the page the question is about", "browser": "personal",
           "point": [{"text": "Merge pull request", "label": "this merges it"}, {"sel": "#checks", "label": "the flaky test"}],
           "js": "optional: run in the page as it opens, e.g. await fill('Title', 'Fix the flaky test')"},
- "from": "optional: 2026-12-09 or 2026-12-09 09:00: hidden from Ben until then (when it becomes relevant)",
+ "from": "optional: 2026-12-09 or 2026-12-09 09:00: hidden from the user until then (when it becomes relevant)",
  "repo": "optional: defaults to this folder's git repo"}
-Required: task.id and task.title; context of 2-4 full sentences (Ben answers from the card alone, without your chat;
-with several questions, it covers each one: no row, ticket or term he must already know);
+Required: task.id and task.title; context of 2-4 full sentences (the user answers from the card alone, without your
+chat; with several questions, it covers each one: no row, ticket or term they must already know);
 each question with 2+ options, each option a description of its tradeoff; exactly one option recommended, or
-"no_recommendation": "why" on the question. Ben can always type his own answer or open your pane: don't add those
-as options. "link" (optional): Ben opens that page from the card, in that browser (a name from tabs' browsers
+"no_recommendation": "why" on the question. The user can always type their own answer or open your pane: don't add
+those as options. "link" (optional): the user opens that page from the card, in that browser (a name from tabs' browsers
 file), with the "point" targets marked by point-here and "js" run first (fill(FIELD, VALUE) in scope: FIELD a label,
-placeholder, name or "css:SELECTOR"; fill the form, leave submitting to Ben); leave the tab unopened yourself. Also write the question out in full in your reply: he may answer in your chat (then run `decide done`).
+placeholder, name or "css:SELECTOR"; fill the form, leave submitting to the user); leave the tab unopened yourself. Also write the question out in full in
+your reply: they may answer in your chat (then run `decide done`).
 `decide done` withdraws your question; a new `decide ask` replaces it."""
 
 
@@ -269,9 +269,8 @@ def decide_valid(d):
         return 'task needs "id" (its number) and "title" (its name)'
     ctx = str(d.get("context") or "").strip()
     if len(ctx) < 100 or len(re.findall(r"[.!?](\s|$)", ctx)) < 2:
-        # Ben 2026-12-04: questions arrived without enough context to answer from the card
-        return ('"context" needs 2-4 full sentences (100+ characters): what happened, why it needs Ben, what is at '
-                'stake. He answers from this card alone, without your chat')
+        return ('"context" needs 2-4 full sentences (100+ characters): what happened, why it needs the user, what is '
+                'at stake. They answer from this card alone, without your chat')
     qs = d.get("questions")
     if not (isinstance(qs, list) and qs):
         return '"questions" needs at least one question'
@@ -292,13 +291,13 @@ def decide_valid(d):
                     'why you cannot')
         words = re.findall(r"[a-z0-9][\w.\-]{4,}", q["question"].lower()) + re.findall(r"[\w.\-]{3,}", str(q.get("header") or "").lower())
         if len(qs) > 1 and len(q["question"]) < 80 and not any(w in (ctx + " " + str(t["id"]) + " " + str(t["title"])).lower() for w in words):
-            # Ben 2026-12-10: "Row 33 Markertek: move it from Strength B to A?" on a card whose context never named it
+            # a short question about a row or term the context never names can't be answered from the card
             return (f'question {i} ({q.get("header") or q["question"][:30]}) is about something "context" never '
-                    'mentions: say there what it is and why it needs Ben, or write the question as full sentences')
+                    'mentions: say there what it is and why it needs the user, or write the question as full sentences')
         if not isinstance(q.get("multiSelect", False), bool):
             return f'question {i}: "multiSelect" is true or false'
     if "from" in d and not from_time(d["from"]):
-        return '"from" is an ISO date or date and time ("2026-12-09" or "2026-12-09 09:00"), when Ben should first see it'
+        return '"from" is an ISO date or date and time ("2026-12-09" or "2026-12-09 09:00"), when the user should first see it'
     if "link" in d:
         import tabs
         return tabs.link_valid(d["link"])
@@ -395,18 +394,18 @@ def decide_ask(text):
         d["from"] = from_time(d["from"])
     decide_write(d, pane, "ask", via)
     if later(d):
-        return (f"decide ask: written; Ben sees it from {d['from']} (hidden until then). Say so in your reply, with "
-                "the question in full, and end your turn. His answer arrives as a prompt; `decide done` withdraws it.")
+        return (f"decide ask: written; the user sees it from {d['from']} (hidden until then). Say so in your reply, "
+                "with the question in full, and end your turn. Their answer arrives as a prompt; `decide done` withdraws it.")
     return ("decide ask: written. Now write the same question out in full in your reply (context, options with their "
-            "tradeoffs, your recommendation) so Ben can answer in your chat, and end your turn. His answer arrives "
-            "as a prompt. If he answers in the chat, or the question no longer matters, run `decide done`.")
+            "tradeoffs, your recommendation) so the user can answer in your chat, and end your turn. Their answer "
+            "arrives as a prompt. If they answer in the chat, or the question no longer matters, run `decide done`.")
 
 
 def decide_hook(when):
     """Claude's hooks: PreToolUse on AskUserQuestion writes the pane's file from the tool's own questions (no task or
     context: AskUserQuestion has none); PostToolUse on it, and any prompt, removes a selector's file. A `decide ask`
-    file stays through prompts: a /loop wakeup, an inbox notice or herdr-queues' nudge is a prompt too, and deleted
-    castiron's question twice before Ben saw it (2026-12-04). decide removes it with the answer; `decide done` too."""
+    file stays through prompts: a /loop wakeup or a notice from another tool is a prompt too, and would delete the
+    question before the user saw it. decide removes it with the answer; `decide done` too."""
     if when != "pre" and not glob.glob(os.path.join(DECIDE_DIR, "*.json")):
         return   # the usual case on every prompt: no question waiting here, no connector started
     via, pane = whoami()
@@ -439,9 +438,9 @@ def decide_hook(when):
             pass
 
 
-# The relay (Ben 2026-12-10: micro's errands and questions on beast-arch, which can't ssh to micro; micro stays
-# outbound-only). The relaying machine runs `decide relay TARGET` every minute: it takes TARGET's outbox (what Ben
-# did there with its items), applies what it allows, and pushes a snapshot (agents, questions, errands). TARGET shows
+# The relay: a machine kept outbound-only (nothing can ssh to it) shows its errands and questions on another. The
+# relaying machine runs `decide relay TARGET` every minute: it takes TARGET's outbox (what the user did there with
+# its items), applies what it allows, and pushes a snapshot (agents, questions, errands). TARGET shows
 # the snapshot as one more machine; every write to that machine goes into the outbox instead of over ssh.
 RELAY_DIR = os.path.join(STATE_ROOT, "relay")
 RELAY_FRESH = 600   # s: an older snapshot means the relay stopped: its machine is not shown
@@ -459,7 +458,7 @@ def relay_op(m, op):
 
 
 def relay_ops(m):
-    """What Ben did here for machine m that it has not applied yet (its outbox, and any it took but hasn't confirmed)."""
+    """What the user did here for machine m that it has not applied yet (its outbox, and any it took but hasn't confirmed)."""
     ops = []
     for f in sorted(glob.glob(os.path.join(RELAY_DIR, m + ".outbox*.jsonl"))):
         with contextlib.suppress(OSError):
@@ -492,7 +491,7 @@ def relay_bundle(m):
 
 def relay_apply(op, src):
     """One op from TARGET's outbox, here, if it is one decide or errands makes: a prompt (marked as from src) or keys
-    to one of this machine's agents, or removing/writing a question or errand file, or a line in a waiting $OPS
+    to one of this machine's agents, or removing/writing a question or errand file, or a line in a waiting
     script's log. Anything else is refused: TARGET can't reach past these. A message."""
     k, home = op.get("op"), os.path.expanduser("~")
     state = lambda p: os.path.join(STATE_ROOT, p[len(".local/state/"):])   # the op's path names it from $HOME
@@ -575,12 +574,16 @@ def relay(targets):
 
 
 def relay_install(targets):
-    """A systemd user timer: `decide relay TARGET...` every minute."""
+    """A systemd user timer: `decide relay TARGET...` every minute. Without systemctl, the crontab line that does it."""
+    cmd = shlex.join([sys.executable, os.path.abspath(__file__), "relay", *targets])
+    if not shutil.which("systemctl"):
+        print(f"no systemd here: add this line with `crontab -e` to relay every minute:\n* * * * * {cmd} >/dev/null 2>&1")
+        return
     d = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "systemd", "user")
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, "decide-relay.service"), "w", encoding="utf-8") as fh:
         fh.write("[Unit]\nDescription=decide relay: this machine's questions and errands to " + " ".join(targets) +
-                 "\n\n[Service]\nType=oneshot\nExecStart=" + shlex.join([sys.executable, os.path.abspath(__file__), "relay", *targets]) + "\n")
+                 "\n\n[Service]\nType=oneshot\nExecStart=" + cmd + "\n")
     with open(os.path.join(d, "decide-relay.timer"), "w", encoding="utf-8") as fh:
         fh.write("[Unit]\nDescription=decide relay every minute\n\n[Timer]\nOnBootSec=1min\nOnUnitActiveSec=1min\n\n"
                  "[Install]\nWantedBy=timers.target\n")
@@ -718,7 +721,7 @@ def decide_send(a, d, answers, ms):
         for kind, v in selector_keys(d, answers):
             connect(m, ms, a["via"], kind, p, v)
     else:
-        submit(m, p, via=a["via"], ms=ms, text="[decide] Ben's answer" + (f" ({d['task']['id']})" if d.get("task", {}).get("id") else "") + ":\n"
+        submit(m, p, via=a["via"], ms=ms, text="[decide] The user's answer" + (f" ({d['task']['id']})" if d.get("task", {}).get("id") else "") + ":\n"
                + "\n".join(said))
     decide_remove(m, ms, p)
     with contextlib.suppress(OSError):
@@ -739,7 +742,7 @@ def decide_resend(h, answers, ms):
     a, d = h["agent"], h["card"]
     said, tid = answer_text(d, answers), (d.get("task") or {}).get("id")
     submit(a["machine"], a["pane_id"], via=a["via"], ms=ms, text=(
-        "[decide] Ben changes his answer to your earlier question" + (f" ({tid})" if tid else "") + ". He had said: "
+        "[decide] The user changes their answer to your earlier question" + (f" ({tid})" if tid else "") + ". They had said: "
         + "; ".join(h["said"]) + ". Now:\n" + "\n".join(said)
         + "\nIf you already acted on the earlier answer, undo or adjust what you can, and say what you changed."))
     with contextlib.suppress(OSError):
@@ -754,11 +757,9 @@ FOLLOWUP_WAIT = 8   # s decide stays open after the last answer, for the agent's
 def decide_ui(scr, ms, back=0):
     """Each agent's file in turn, each question in it in turn: the recommended option first (★, Enter takes it), the
     others, Type an answer, Open the pane, Skip. Space ticks in a multi-select. q quits. Returns the log.
-    Polling and sending run in the background (Ben 2026-12-04: the screen stalled, worst after the last answer): the
-    screen redraws every second. An agent that asked in prose is prompted to restate it and shows on a waiting line,
+    Polling and sending run in the background, so the screen never stalls: it redraws every second. An agent that asked in prose is prompted to restate it and shows on a waiting line,
     not a card, until it does (or RESTATE_WAIT passes); decide closes FOLLOWUP_WAIT s after the queue is done.
-    p goes back a card (Ben 2026-12-07: "no option to go back and re-answer a previous question"): one skipped in this
-    run comes back as it was; one answered (this run's or the history's, newest first) is asked again and the new answer
+    p goes back a card: one skipped in this run comes back as it was; one answered (this run's or the history's, newest first) is asked again and the new answer
     goes as a prompt that names the old one. back: start that many cards back (decide again)."""
     import threading
     curses.curs_set(0)
@@ -766,11 +767,9 @@ def decide_ui(scr, ms, back=0):
     scr.keypad(True)
     scr.timeout(1000)
     asked, log, seen = set(), [], set()
-    # opened with o: the card comes round again after the others, still unanswered (Ben 2026-12-11: "i opened the
-    # agents chat and i think it discarded some decisions": an opened card was gone from the run, and p never had it)
+    # opened with o: the card comes round again after the others, still unanswered (not gone from the run)
     reopen = set()
-    # a card left partway (o, Tab) keeps the answers already given and resumes at the next question (Ben 2026-12-12:
-    # decide dropped a partly answered card when he opened the agent's chat)
+    # a card left partway (o, Tab) keeps the answers already given and resumes at the next question
     partial = {}
     lock, S = threading.Lock(), {"cards": [], "restating": {}, "polls": 0, "sending": 0, "quiet": time.time(), "run": True}
     ident = lambda a, d, note: (a["machine"], a["pane_id"], d and d.get("id"), note)
@@ -1082,8 +1081,7 @@ def decide(back=0):
 
 
 
-# The hook commands run `decide` from PATH (installed by your setup, as herdr-queues is): a checkout's path changes on
-# every upgrade. "post" starts Python only when this pane has a question file.
+# The hook commands run `decide` from PATH (installed by your setup): a checkout's path changes on every upgrade. "post" starts Python only when this pane has a question file.
 HOOK = {"pre": 'command -v decide >/dev/null && decide pre; true',
         "post": '[ -n "$(ls "${XDG_STATE_HOME:-$HOME/.local/state}/decide/" 2>/dev/null)" ] && decide post; true'}
 # 0.1-0.3's herdr-only commands: still decide's own, so `decide hooks` replaces them

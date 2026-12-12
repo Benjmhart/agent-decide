@@ -12,8 +12,8 @@ import decide as d
 assert d.connectors()[:2] == ["herdr", "tmux"], d.connectors()
 os.makedirs(os.path.join(os.environ["XDG_CONFIG_HOME"], "decide"))
 open(os.path.join(os.environ["XDG_CONFIG_HOME"], "decide", "machines"), "w").write(
-    f"# name ssh-target\nmicro ben@micro.tail  # the laptop\n{d.HOST} localhost\n\nsurf surf.lan\n")
-assert d.machines() == {"": (d.HOST, None), "micro": ("micro", "ben@micro.tail"), "surf": ("surf", "surf.lan")}, d.machines()
+    f"# name ssh-target\nlaptop me@laptop.lan  # the laptop\n{d.HOST} localhost\n\nserver server.lan\n")
+assert d.machines() == {"": (d.HOST, None), "laptop": ("laptop", "me@laptop.lan"), "server": ("server", "server.lan")}, d.machines()
 # a connector of its own: agents come back in decide's terms, tagged with the connector that reaches them
 FAKE = tempfile.mkdtemp()
 open(os.path.join(FAKE, "decide-connector-fake"), "w").write(
@@ -42,19 +42,19 @@ d.decide_files = lambda m, ms: [dict(good, agent={"pane": "a1"}, **{"from": d.fr
 assert len(d.gather("", {}, set())) == 1
 d.agents_on, d.decide_files = _af, _df
 assert "context" in d.decide_valid(dict(good, context=" "))
-_two = good["questions"] + [dict(good["questions"][0], header="Markertek", question="Row 33 Markertek: move it to A?")]
-assert "Markertek" in d.decide_valid(dict(good, questions=_two))   # Ben 2026-12-10: a second question the context never explains
-assert d.decide_valid(dict(good, questions=_two, context=good["context"] + " Markertek is row 33 of the send list.")) is None
+_two = good["questions"] + [dict(good["questions"][0], header="Acme", question="Row 33 Acme: move it to A?")]
+assert "Acme" in d.decide_valid(dict(good, questions=_two))   # a second question the context never explains
+assert d.decide_valid(dict(good, questions=_two, context=good["context"] + " Acme is row 33 of the send list.")) is None
 assert "at least one question" in d.decide_valid(dict(good, questions=[]))
 assert "options" in d.decide_valid(dict(good, questions=[{"question": "x", "options": []}]))
 two = [{"label": "a", "description": "costs one thing here", "recommended": True},
        {"label": "b", "description": "costs another thing", "recommended": True}]
 assert "at most one" in d.decide_valid(dict(good, questions=[{"question": "x", "options": two}]))
-# Ben 2026-12-04: enough context, a tradeoff per option, a recommendation (or why not)
+# enough context, a tradeoff per option, a recommendation (or why not)
 assert "context" in d.decide_valid(dict(good, context="Too short."))
 none = [dict(o, recommended=False) for o in two]
 assert "recommend" in d.decide_valid(dict(good, questions=[{"question": "x", "options": none}]))
-assert d.decide_valid(dict(good, questions=[{"question": "x", "options": none, "no_recommendation": "taste: Ben's call"}])) is None
+assert d.decide_valid(dict(good, questions=[{"question": "x", "options": none, "no_recommendation": "taste: your call"}])) is None
 assert "tradeoff" in d.decide_valid(dict(good, questions=[{"question": "x", "options": [{"label": "a", "recommended": True}, two[1]]}]))
 assert "two" in d.decide_valid(dict(good, questions=[{"question": "x", "options": two[:1]}]))
 
@@ -79,7 +79,7 @@ assert s["source"] == "selector" and s["questions"][0]["options"][0] == {"label"
 subprocess.run([sys.executable, "decide.py", "post"], input="{}", text=True, env=env, check=True)
 assert not os.path.exists(os.path.join(os.environ["XDG_STATE_HOME"], "decide", "w3_p2.json"))
 # a prompt (UserPromptSubmit) removes a selector's file but keeps a `decide ask` one: a /loop wakeup is a prompt too
-# (castiron 2026-12-04); `decide done` removes it
+# and would delete the question unseen; `decide done` removes it
 F = os.path.join(os.environ["XDG_STATE_HOME"], "decide", "w3_p2.json")
 UPS = json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": "<<autonomous-loop-dynamic>>"})
 subprocess.run([sys.executable, "decide.py", "pre"], input=json.dumps(ti), text=True, env=env, check=True)
@@ -116,7 +116,7 @@ try:
     h = {"agent": {"machine": "", "pane_id": "w1:p2", "via": "herdr"}, "card": good, "said": ["0.15 AC7: Merge"]}
     r = d.decide_resend(h, [("pick", 2)], {})
     assert r == "0.15 AC7: Hold: sent as a changed answer", r
-    assert got[0][:3] == ("", "w1:p2", "herdr") and "(story 0.15)" in got[0][3] and "He had said: 0.15 AC7: Merge. Now:\n0.15 AC7: Hold" in got[0][3], got
+    assert got[0][:3] == ("", "w1:p2", "herdr") and "(story 0.15)" in got[0][3] and "They had said: 0.15 AC7: Merge. Now:\n0.15 AC7: Hold" in got[0][3], got
     assert d.history("decide")[-1]["said"] == ["0.15 AC7: Hold"]
 finally:
     d.submit = _sub
@@ -298,22 +298,22 @@ try:
 finally:
     e.machines, e.submit = _ms, _sub
     os.environ.pop("HERDR_PANE_ID")
-# at-desk (fleet 71): the freshest input wins, "away" past 10 min, "unknown" when none can tell; answers kept 20 s
+# at-desk: the freshest input wins, "away" past 10 min, "unknown" when none can tell; answers kept 20 s
 import at_desk as ad
-assert ad.freshest({"beast": 4000, "carbon": 12, "tv": None}) == "carbon" and ad.freshest({"tv": None}) is None
+assert ad.freshest({"desk": 4000, "laptop": 12, "tv": None}) == "laptop" and ad.freshest({"tv": None}) is None
 _im, calls = ad.idle_ms, []
-ad.idle_ms = lambda m, ms: calls.append(m) or {"": 700000, "micro": None}[m]
-ms_ = {"": (d.HOST, None), "micro": ("micro", "m")}; _am, ad.machines = ad.machines, lambda: ms_
+ad.idle_ms = lambda m, ms: calls.append(m) or {"": 700000, "laptop": None}[m]
+ms_ = {"": (d.HOST, None), "laptop": ("laptop", "m")}; _am, ad.machines = ad.machines, lambda: ms_
 with contextlib.redirect_stdout(io.StringIO()) as o:
     assert ad.main([]) == 1 and ad.main(["--all"]) == 0
-assert o.getvalue().split("\n")[0] == "away" and "micro" in o.getvalue() and "?" in o.getvalue(), o.getvalue()
+assert o.getvalue().split("\n")[0] == "away" and "laptop" in o.getvalue() and "?" in o.getvalue(), o.getvalue()
 assert len(calls) == 2, "the second run used the cache"
 assert ad.idle_all(ms_, keep=0) and len(calls) == 4
 ad.idle_ms, ad.machines = _im, _am
 assert d.from_time("2026-12-09 09:00").startswith("2026-12-09T09:00:00") and d.from_time("soon") is None
 assert d.later({"from": d.from_time("2999-01-01")}) and not d.later({"from": d.from_time("2001-01-01")}) and not d.later({})
 
-# tabs (Ben 2026-12-05: "point-here but for tabs", and a sweep for stale ones): a fake DevTools HTTP endpoint
+# tabs (which agent owns which tab, and a sweep for stale ones): a fake DevTools HTTP endpoint
 import http.server, threading
 import tabs as t
 TABS = []   # the fake browser's pages
@@ -397,7 +397,7 @@ try:
     run("open", "https://example.com/y"); run("look", "2", "here")
     assert "closed" in run("close", "2") and len(TABS) == 1 and owners() == [] and not os.listdir(e.DIR)
 
-    # sentinels (Ben 2026-12-05): a third field names the tab that marks the profile; without it nothing is touched
+    # sentinels: a third field names the tab that marks the profile; without it nothing is touched
     def refused(*a):
         try:
             run(*a)
@@ -422,10 +422,10 @@ try:
     t2 = run("use", "--browser", "work", "--task", "story 3.2", "--for", "the PR", "https://x.example/pr/1").strip()
     assert t2 != t1 and len(TABS) == 4
     assert run("use", "--task", "story 3.2", "https://x.example/pr/1").strip() == t2 and len(TABS) == 4   # by URL
-    t3 = run("open", "--task", "fleet 64", "https://y.example/").strip()
+    t3 = run("open", "--task", "ops 64", "https://y.example/").strip()
     o = {x["id"]: x for x in owners()}
-    assert (o[t1]["task"], o[t1]["purpose"], o[t3]["task"], o[t3]["purpose"]) == ("story 3.2", "sign-in", "fleet 64", None)
-    out = run("list"); assert "task story 3.2 (sign-in)" in out and "task fleet 64," in out, out
+    assert (o[t1]["task"], o[t1]["purpose"], o[t3]["task"], o[t3]["purpose"]) == ("story 3.2", "sign-in", "ops 64", None)
+    out = run("list"); assert "task story 3.2 (sign-in)" in out and "task ops 64," in out, out
     assert "Mail" not in run("mine") and "x.example/pr/1" in run("mine")
     os.environ["HERDR_PANE_ID"] = "w9:p9"   # another agent has none, and its use opens its own
     assert "x.example" not in run("mine")
@@ -471,13 +471,13 @@ assert L == {"url": "https://x.test/login", "browser": "work", "point": [{"text"
              {"sel": "#otp", "label": "the code"}, {"text": "Help"}]}, L
 assert t.link_valid(L) is None and t.link_valid({"url": "x.test"}) and t.link_valid({"url": "https://a", "point": [{}]})
 assert d.decide_valid(dict(good, link={"url": "ftp://a"})) and d.decide_valid(dict(good, link=L)) is None
-# several pages for one errand (Ben 2026-12-07): each --link takes the --browser/--point after it
-JSF = os.path.join(tempfile.mkdtemp(), "fill.js"); open(JSF, "w").write('await fill("Name", "Ben")')
+# several pages for one errand: each --link takes the --browser/--point after it
+JSF = os.path.join(tempfile.mkdtemp(), "fill.js"); open(JSF, "w").write('await fill("Name", "Ann")')
 os.environ["HERDR_PANE_ID"] = "w4:p1"
 with contextlib.redirect_stdout(io.StringIO()) as o:
     e.add(["--done-if", "ok", "--at", d.HOST, "--link", "https://a.test/", "--browser", "work", "--point", "Go", "--link", "https://b.test/", "--js", "@" + JSF, "do", "both"])
 j = json.load(open(os.path.join(e.DIR, o.getvalue().split()[1].rstrip(":") + ".json")))
-assert e.links_of(j) == [{"url": "https://a.test/", "browser": "work", "point": [{"text": "Go"}]}, {"url": "https://b.test/", "js": 'await fill("Name", "Ben")'}], j
+assert e.links_of(j) == [{"url": "https://a.test/", "browser": "work", "point": [{"text": "Go"}]}, {"url": "https://b.test/", "js": 'await fill("Name", "Ann")'}], j
 assert e.links_of({"link": L}) == [L] and e.links_of({}) == []
 _ms, e.machines = e.machines, (lambda: {"": (d.HOST, None)})
 with contextlib.redirect_stdout(io.StringIO()) as o:
@@ -512,11 +512,11 @@ else:
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         open(t.BROWSERS_FILE, "w").write(f"work {port} WORK BROWSER\n")
-        ms = {"": ("here", None), "carbon": ("carbon", "carbon"), "tv": ("tv", "tv")}   # where(): freshest input wins
+        ms = {"": ("here", None), "laptop": ("laptop", "laptop"), "tv": ("tv", "tv")}   # where(): freshest input wins
         t.machines, real_idle = (lambda: ms), t.at_desk.idle_all
-        t.at_desk.idle_all = lambda ms, keep: {"here": 4000, "carbon": 12, "tv": None}
-        assert t.where() == "carbon"
-        t.at_desk.idle_all = lambda ms, keep: {"here": None, "carbon": None}
+        t.at_desk.idle_all = lambda ms, keep: {"here": 4000, "laptop": 12, "tv": None}
+        assert t.where() == "laptop"
+        t.at_desk.idle_all = lambda ms, keep: {"here": None, "laptop": None}
         assert t.where() == "", "nobody can tell: here"
         os.environ["TABS_OPEN_ON"] = "tv"
         assert t.where() == "tv"
@@ -542,10 +542,10 @@ else:
         e = [e for e in json.load(open(t.FILE)) if e.get("purpose") == "link"]
         assert len(e) == 1 and e[0]["task"] == "story 1.1" and t.mine(e[0], owner), e
         assert "no browser nope" in t.open_link(dict(link, browser="nope"), owner, "x", on="")
-        # the agent's code fills the form as it opens (Ben 2026-12-07), fields found by label or name as they appear
-        js = 'await fill("your name", "Ben"); await fill("ok", true); return document.querySelector("#n").value + "/" + document.querySelector("[name=ok]").checked'
+        # the agent's code fills the form as it opens, fields found by label or name as they appear
+        js = 'await fill("your name", "Ann"); await fill("ok", true); return document.querySelector("#n").value + "/" + document.querySelector("[name=ok]").checked'
         r = t.open_link(t.link_from(url + "?f", "work", js=js), owner, "story 1.1", on="")
-        assert "js: Ben/true" in r, r
+        assert "js: Ann/true" in r, r
         r = t.open_link(t.link_from(url + "?g", "work", js='await fill("css:#none", "x", 500)'), owner, "story 1.1", on="")
         assert "js failed" in r and "no field css:#none" in r, r
         r = t.open_link(t.link_from(url.replace("/login", "/swap"), "work", js='await fill("Comment here", "hi")'), owner, "story 1.1", on="")
@@ -553,7 +553,7 @@ else:
         time.sleep(2)
         assert t.ws_eval(port, sw, "document.querySelector('textarea').value") == "hi", "a form redrawn after load keeps the value"
         assert t.link_valid({"url": "https://a", "js": ""}) and t.link_valid({"url": "https://a", "js": "1"}) is None
-        # wait (Ben 2026-12-11: "the agent steers, I only sign in and approve"): the look's errand closes itself once
+        # wait (the agent steers, the person only signs in and approves): the look's errand closes itself once
         # the page leaves the sign-in (a 2FA step still counts as signing in), and the agent hears it from the wait
         tid = next(p["id"] for p in t.pages(port) if p["url"] == url)
         with contextlib.redirect_stdout(io.StringIO()):
@@ -595,12 +595,17 @@ else:
             assert "still waiting" in str(x), x
     finally:
         ch.kill(); srv.shutdown()
-# the relay (Ben 2026-12-10: micro's errands and questions on beast-arch, which can't ssh to micro)
+# the relay: an outbound-only machine's errands and questions shown on one that can't ssh to it
+_wh, d.shutil.which = d.shutil.which, lambda x: None   # no systemd: relay install prints a crontab line, changes nothing
+with contextlib.redirect_stdout(io.StringIO()) as o:
+    d.relay_install(["desk"])
+d.shutil.which = _wh
+assert "crontab -e" in o.getvalue() and "\n* * * * * " in o.getvalue() and o.getvalue().rstrip().endswith("relay desk >/dev/null 2>&1"), o.getvalue()
 import errands as E_
 os.makedirs(d.RELAY_DIR, exist_ok=True)
 card = dict(good, id="c1", agent={"pane": "a1", "machine": "far"}, source="ask")
-er = {"id": "ff01", "at": d.HOST, "what": "plug in the key", "agent": {"repo": "fleet", "machine": "far", "pane": "a1", "via": "fake"}}
-json.dump({"host": "far", "agents": {"fake": [{"id": "a1", "name": "fleet", "state": "idle", "seq": 1}]}, "decide": [card],
+er = {"id": "ff01", "at": d.HOST, "what": "plug in the key", "agent": {"repo": "proj", "machine": "far", "pane": "a1", "via": "fake"}}
+json.dump({"host": "far", "agents": {"fake": [{"id": "a1", "name": "proj", "state": "idle", "seq": 1}]}, "decide": [card],
            "errands": {"errands": [er], "scripts": [["~/ops/far-x.sh", "reboot", "a1"]]}}, open(os.path.join(d.RELAY_DIR, "far.json"), "w"))
 ms = d.machines()
 assert ms["far"] == ("far", "relay") and d.decide_files("far", ms) == [card], ms
@@ -626,7 +631,7 @@ for bad in [{"op": "rm", "path": ".ssh/id_ed25519"}, {"op": "rm", "path": ".loca
             {"op": "connect", "via": "fake", "args": ["run", "a1", "x"]}, {"op": "shell", "path": "x"}]:
     assert d.relay_apply(bad, "desk").startswith("refused"), bad
 assert d.relay_apply({"op": "write", "path": ".local/state/errands/ab.json", "content": '{"id": "ab"}'}, "desk").startswith("wrote")
-# Tab's list (Ben 2026-12-09): ↓↓ wraps past the end, Enter returns that index, Tab/q returns None and opens nothing
+# Tab's list: ↓↓ wraps past the end, Enter returns that index, Tab/q returns None and opens nothing
 if d.curses:
     class Scr:
         def __init__(s, keys): s.keys = list(keys)
@@ -645,12 +650,11 @@ if d.curses:
     d.curses.curs_set = lambda _: None
     assert d.browse(Scr([d.curses.KEY_DOWN, d.curses.KEY_DOWN, "\n"]), "t", ["a", "b"], 1) == 1
     assert d.browse(Scr(["j", None, "\n"]), "t", ["a", "b", "c"], 0) == 1
-    # a paste is not keys (Ben 2026-12-10: a pasted error marked two errands done): dropped as a command, text in a prompt
+    # a paste is not keys (a pasted error must not mark errands done): dropped as a command, text in a prompt
     assert d.key(Scr(["d", "o", "n", "e", "\n", "x"])) is None and d.key(Scr(["d", None])) == "d"
     assert d.prompt(Scr(["h", None, "a", "b\nc", None, "\n", None]), "> ") == "hab c"
     assert d.browse(Scr(["\t"]), "t", ["a"]) is None and d.browse(Scr([]), "t", []) is None
-    # o opens the agent's chat and the card comes round again after the others, unanswered (Ben 2026-12-11: "i opened
-    # the agents chat and i think it discarded some decisions")
+    # o opens the agent's chat and the card comes round again after the others, unanswered
     class Slow(Scr):
         def get_wch(s):   # a pause between keys, so none reads as a paste; keys used up: q, so it never hangs
             s.gap = not getattr(s, "gap", False)
@@ -667,7 +671,7 @@ if d.curses:
     log = d.decide_ui(Slow(["o", "s", "o", "q"]), {"": ("h", None)})
     d.decide_pending, d.jump = old
     assert jumped == ["A", "A"], (jumped, log)
-    # a card left with o partway keeps its first answer and resumes at question 2 (Ben 2026-12-12)
+    # a card left with o partway keeps its first answer and resumes at question 2
     two = card("C")
     two[1]["questions"].append(dict(two[1]["questions"][0], question="q2?"))
     sent, old = [], (d.decide_pending, d.jump, d.decide_send)
