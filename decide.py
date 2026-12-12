@@ -769,6 +769,9 @@ def decide_ui(scr, ms, back=0):
     # opened with o: the card comes round again after the others, still unanswered (Ben 2026-12-11: "i opened the
     # agents chat and i think it discarded some decisions": an opened card was gone from the run, and p never had it)
     reopen = set()
+    # a card left partway (o, Tab) keeps the answers already given and resumes at the next question (Ben 2026-12-12:
+    # decide dropped a partly answered card when he opened the agent's chat)
+    partial = {}
     lock, S = threading.Lock(), {"cards": [], "restating": {}, "polls": 0, "sending": 0, "quiet": time.time(), "run": True}
     ident = lambda a, d, note: (a["machine"], a["pane_id"], d and d.get("id"), note)
     who_of = lambda a: f"{a['workspace']} on {a['host']}"
@@ -996,7 +999,11 @@ def decide_ui(scr, ms, back=0):
                              + ". A new answer goes to the agent as a change (s: forward, p: further back).", curses.A_BOLD))
             if d.get("context"):
                 head.append((d["context"], 0))
-            answers, qs, i = [], d["questions"], 0
+            qs = d["questions"]
+            answers = [] if prev else partial.pop(ident(a, d, note), [])[:len(qs) - 1]
+            i = len(answers)
+            if answers:
+                head.append((f"↺ {i} of {len(qs)} answered earlier, kept (p goes back to them).", curses.A_BOLD))
             while i < len(qs):
                 q = qs[i]
                 multi = bool(q.get("multiSelect"))
@@ -1023,6 +1030,8 @@ def decide_ui(scr, ms, back=0):
                 if r[0] == "browse":   # this card stays in the queue, unanswered; the chosen one comes next
                     cur = None if prev else ident(a, d, note)
                     seen.discard(cur)
+                    if cur:
+                        partial[cur] = answers
                     front, pos, answers = pick_card(cur), 0, None
                     seen.discard(front)
                     break
@@ -1040,6 +1049,7 @@ def decide_ui(scr, ms, back=0):
                     said = jump(a["machine"], a["pane_id"], a["via"]) if r[0] == "open" else ""
                     if r[0] == "open" and not prev:
                         reopen.add(ident(a, d, note))
+                        partial[ident(a, d, note)] = answers
                     if prev:
                         pos -= 1 if r[0] == "skip" else 0
                     else:

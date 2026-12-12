@@ -651,4 +651,13 @@ if d.curses:
     log = d.decide_ui(Slow(["o", "s", "o", "q"]), {"": ("h", None)})
     d.decide_pending, d.jump = old
     assert jumped == ["A", "A"], (jumped, log)
+    # a card left with o partway keeps its first answer and resumes at question 2 (Ben 2026-12-12)
+    two = card("C")
+    two[1]["questions"].append(dict(two[1]["questions"][0], question="q2?"))
+    sent, old = [], (d.decide_pending, d.jump, d.decide_send)
+    d.decide_pending, d.jump = (lambda ms, asked: [two]), (lambda m, p, via="herdr": "")
+    d.decide_send = lambda a, c, answers, ms: sent.append(answers) or "sent"
+    d.decide_ui(Slow(["enter", "o", "enter", "q"]), {"": ("h", None)})
+    d.decide_pending, d.jump, d.decide_send = old
+    assert sent == [[("pick", 1), ("pick", 1)]], sent
 print("ok")
