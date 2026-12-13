@@ -196,7 +196,7 @@ try:
         return ""
     assert "--done-if" in _refused(["--at", "laptop", "plug", "it"])
     assert "--why" in _refused(["--done-if", "ok", "--at", "laptop", "plug", "it"])
-    assert "doesn't exist" in _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "run", os.path.join(SD, "gone.sh")])
+    assert "doesn't exist" in _refused(["--done-if", "ok", "--why", "t", "--at", d.HOST, "run", os.path.join(SD, "gone.sh")])
     assert _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "run", os.path.join(SD, "a.sh")]) == ""
     assert "nearly the same" in _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "run", os.path.join(SD, "a.sh") + "!"])
     assert _refused(["--again", "--done-if", "ok", "--why", "t", "--at", "laptop", "run", os.path.join(SD, "a.sh") + "!"]) == ""
@@ -235,10 +235,15 @@ try:
         assert x["done_if"] == "ok" and "Done if: ok" in e.card(x, 1, 100) and not x["_gone"], x
         os.remove(os.path.join(e.DIR, x["id"] + ".json"))   # not e.close: the history test below counts closes
     _g = os.path.join(SD, "soon-gone.sh"); open(_g, "w").write("")
-    assert _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "run", _g]) == ""
+    assert _refused(["--done-if", "ok", "--why", "t", "--at", d.HOST, "run", _g]) == ""
     os.remove(_g)
     x = next(x for x in e.gather()[1] if x["id"] and "soon-gone" in x["what"])
     assert x["_gone"] == [_g] and "no longer exists" in e.card(x, 1, 200), x
+    os.remove(os.path.join(e.DIR, x["id"] + ".json"))
+    # at another machine: its path is that machine's, neither refused here nor shown gone
+    assert _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "run", _g]) == ""
+    x = next(x for x in e.gather()[1] if x["id"] and "soon-gone" in x["what"])
+    assert x["_gone"] == [], x
     os.remove(os.path.join(e.DIR, x["id"] + ".json"))
     with contextlib.redirect_stdout(io.StringIO()):
         e.close(eid, "done at 3pm", True)

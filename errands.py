@@ -62,7 +62,7 @@ ELIDED = re.compile(r"(>|->)\s*(\.\.\.|…)\s*(>|->)")
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
 # Runs here or over ssh: this machine's errands and waiting scripts, as JSON.
 PROBE = r'''
-import glob, json, os, re
+import glob, json, os, re, socket
 def GONE(text):   # the scripts a text names ($OPS/x.sh, ~/..., /...) that don't exist (deleted since)
     base = os.environ.get("OPS") or os.path.expanduser("~/.local/state/ops")
     ps = re.findall(r"(?:\$\{?OPS\}?|~|/)[^\s\"'`()]*\.sh\b", text)
@@ -98,7 +98,8 @@ ops = os.environ.get("ERRANDS_SCRIPTS") or os.environ.get("OPS") or os.path.expa
 for f in glob.glob(os.path.join(st, "errands", "*.json")):
     try: e = json.load(open(f, encoding="utf-8"))
     except (OSError, ValueError): continue
-    e["_gone"] = GONE(e.get("what", ""))
+    # paths name the errand's machine: only that machine can tell they are gone
+    e["_gone"] = GONE(e.get("what", "")) if e.get("at") == socket.gethostname().split(".")[0] else []
     out["errands"].append(e)
 for s in sorted(glob.glob(os.path.join(ops, "*.sh"))):
     try: body = open(s, encoding="utf-8", errors="replace").read()
@@ -554,7 +555,7 @@ def add(args):
                   file=sys.stderr)
     ns = {}
     exec(PROBE.split("ops = os.environ")[0], ns)
-    if gone := ns["GONE"](what):
+    if at == HOST and (gone := ns["GONE"](what)):   # a path at another machine is that machine's to check
         refuse(f"errands add: {', '.join(gone)} doesn't exist: write the script first, or fix the path")
     import difflib
     me = whoami()[1]
