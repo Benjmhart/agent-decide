@@ -262,7 +262,9 @@ try:
     f = dict(id="ab12", at="laptop", what="touch the key")
     assert "off their list" in e.STALE.format(**f, note="") and "off their list" in e.UNCLEAR.format(**f, note="") and \
         "do that and file nothing" in e.UNCLEAR.format(**f, note="") and '"touch the key"' in e.STALE.format(**f, note="")
-    assert '"touch the key"' in e.STAGE.format(**f, note="") and "on laptop" in e.STAGE.format(**f, note="")
+    assert "staged for errand ab12" in e.FRONT.format(**f) and "tabs front" in e.FRONT.format(**f)
+    st = e.STAGE.format(**f, on="desk", note="")
+    assert '"touch the key"' in st and "errand ab12 at laptop" in st and "now on desk" in st
     assert e.MESSAGE.format(**f, note="step 1 done") == '[errands] The user, on your errand ab12 at laptop ("touch the key"): step 1 done'
     assert "The user: which key?." in e.UNCLEAR.format(**f, note=" The user: which key?.") and "errands add" in e.UNCLEAR.format(**f, note="")
     ms_ = {"": (d.HOST, None)}

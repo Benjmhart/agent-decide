@@ -3,7 +3,7 @@
 decide is for your decisions, errands for your hands).
 
   errands [--here]            the screen: each errand in turn (this machine's first; --here: only those): done, skip,
-                              stale, unclear, stage it or a message (each prompts the agent that filed it, then the next), drop,
+                              stale, unclear, stage it (here or on a machine you choose) or a message (each prompts the agent that filed it, then the next), drop,
                               open the agent's chat
   errands again [--here]      the screen from the errand you closed last (p in the screen goes back too): reopen one
                               done or dropped by mistake
@@ -189,7 +189,7 @@ def card(e, n, width):
 HOWTO = """Work down the list. For each one:
   errands done ID [NOTE]   when you have done it: it is removed and the agent that filed it is told (NOTE too)
   errands drop ID          when it no longer matters: removed, nobody is told
-  errands                  at a terminal: each one in turn: done, stale, unclear, stage it (the agent is asked), drop
+  errands                  at a terminal: each one in turn: done, stale, unclear, stage it here or elsewhere (the agent is asked), drop
 A script waiting for you has no id: run it, and its .log takes it off the list."""
 
 
@@ -223,9 +223,12 @@ def show(here=False):
 
 STALE = ("[errands] The user flagged your errand {id} at {at} as stale: \"{what}\". It is off their list now. If it is still "
          "needed, file it again as it stands now (`errands add`); if not, nothing to do.{note}")
-STAGE = ("[errands] The user is about to do your errand {id} at {at}: \"{what}\". Stage it for them now on {at}: open what it "
+STAGE = ("[errands] The user is about to do your errand {id} at {at}: \"{what}\". Stage it for them now on {on}: open what it "
          "needs in the right browser profile or app (the exact page, signed in where you can, fields filled as far as you "
          "may), or re-stage it if it was closed, then say in your reply that it is ready and where.{note}")
+FRONT = ("[errands] The user wants the tab or window you staged for errand {id} (\"{what}\") in front now, where you staged "
+         "it: bring it to the front (`tabs front TAB` for a browser tab), or stage it again if it was closed, then say so in "
+         "your reply.")
 MESSAGE = "[errands] The user, on your errand {id} at {at} (\"{what}\"): {note}"
 STALE_S = ("[ops] The user flagged your script {script} at {at} as stale. Check whether it is still needed: if not, delete it "
            "(or write its .log saying why); if it is, rewrite it as things stand now.{note}")
@@ -316,7 +319,7 @@ def tui(scr, here=False, back=0):
         for i, (k, label) in enumerate(items_):
             put(f"{'❯' if i == sel else ' '} {label}", curses.A_REVERSE if i == sel else 0)
         put("")
-        put("Enter choose · ↑/↓ move · " + ("r reopen · s skip · o open the chat · " if e.get("_closed") else "d ran · s skip · w won't run · " + ("t stale · u unclear · m message · " if e["agent"].get("pane") else "") + "x drop · " + ("o open the chat · " if e["agent"].get("pane") else "") if not e["id"] else ("f front · " if e.get("tab") and e["at"] == HOST else "") + ("l link" + ("s (all)" if len(links_of(e)) > 1 else "") + " · " if links_of(e) and e["at"] == HOST else "") + "d done · s skip · t stale · u unclear · b stage · m message · x drop · o open the chat · ") + "Tab list all · p back · q quit", curses.A_DIM)
+        put("Enter choose · ↑/↓ move · " + ("r reopen · s skip · o open the chat · " if e.get("_closed") else "d ran · s skip · w won't run · " + ("t stale · u unclear · m message · " if e["agent"].get("pane") else "") + "x drop · " + ("o open the chat · " if e["agent"].get("pane") else "") if not e["id"] else "f front · " + ("l link" + ("s (all)" if len(links_of(e)) > 1 else "") + " · " if links_of(e) and e["at"] == HOST else "") + "d done · s skip · t stale · u unclear · b stage here · e stage on… · m message · x drop · o open the chat · ") + "Tab list all · p back · q quit", curses.A_DIM)
         with lock:
             lines = ([f"telling {busy[0]} agent(s)…"] if busy[0] else []) + log[-max(0, h - y - 2):]
         for ln in lines:
@@ -332,8 +335,8 @@ def tui(scr, here=False, back=0):
                     ("s", "Skip"), ("o", "↗ Open the agent's chat")]
         elif e["id"]:
             opts = [("d", "✔ Done (a note for the agent, optional)"), ("s", "Skip")]
-            if e.get("tab") and e["at"] == HOST:
-                opts.append(("f", "⇱ Bring the tab to the front"))
+            opts.append(("f", "⇱ Bring the tab to the front" + ("" if e.get("tab") and e["at"] == HOST
+                                                                else ": ask the agent to front what it staged")))
             if links_of(e) and e["at"] == HOST:
                 ls = links_of(e)
                 opts[:0] = ([("l", f"🌐 Open all {len(ls)} pages, marked (l)")] if len(ls) > 1 else []) + [
@@ -344,7 +347,8 @@ def tui(scr, here=False, back=0):
             else:
                 opts.append(("t", "⌛ Stale: ask the agent whether it still matters"))
             opts += [("u", "✎ Instructions not enough: ask the agent to rewrite it"),
-                     ("b", "▶ Stage it: ask the agent to set it up (or again) in the browser or app"),
+                     ("b", f"▶ Stage it here ({HOST}): ask the agent to set it up (or again) in the browser or app"),
+                     ("e", "▶ Stage it on a machine you choose: the same, there"),
                      ("m", "✉ Message the agent"),
                      ("x", "✖ Drop: no longer needed (nobody is told)"), ("o", "↗ Open the agent's chat")]
         else:
@@ -414,8 +418,16 @@ def tui(scr, here=False, back=0):
                 if not note:
                     continue   # nothing typed: still this errand
                 bg(f"{e['id'] or e['script']} message", lambda e=e, f=fill, note=note: tell(e, globals()["MESSAGE" + S].format(**f, note=note)))
-            elif k == "b":
-                bg(f"{e['id']} stage", lambda e=e, f=fill: tell(e, STAGE.format(**f, note="")))
+            elif k in "be":
+                on = HOST
+                if k == "e":
+                    names = sorted({v[0] for v in ms.values()})
+                    j = browse(scr, f"stage errand {e['id']} on which machine?", names,
+                               names.index(e["at"]) if e["at"] in names else 0)
+                    if j is None:
+                        continue   # backed out: still this errand
+                    on = names[j]
+                bg(f"{e['id']} stage on {on}", lambda e=e, f=fill, on=on: tell(e, STAGE.format(**f, on=on, note="")))
             elif k == "x":
                 bg(f"{e['id']} dropped", lambda e=e: close_one(e, ms, "", False, quiet=True))
                 e["_closed"], e["_closed_at"] = "dropped", time.strftime("%Y-%m-%dT%H:%M:%S%z")
@@ -427,6 +439,8 @@ def tui(scr, here=False, back=0):
                 with lock:
                     log.append(f"{e['id']}: {said}")
                 break   # the same errand (i unchanged), open again: drawn with its usual choices
+            elif k == "f" and not (e.get("tab") and e["at"] == HOST):   # a staged tab: its agent knows where
+                bg(f"{e['id']} front", lambda e=e, f=fill: tell(e, FRONT.format(**f)))
             elif k == "f":
                 import tabs
                 t = e["tab"]
