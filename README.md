@@ -94,6 +94,9 @@ laptop's browser (by the same name, from that machine's browsers file). `TABS_OP
 `"from"` the same in `decide ask`: hidden until then, so an errand or question appears when it becomes relevant, not
 before. `errands list` names the hidden ones on a last "later" line; `errands done` and `drop` still find them.
 
+**After another.** `errands add --after ID` (again for more): hidden until errand ID is off the list, so a step never
+reaches the person before the steps it needs. `errands list` names these on a "waiting" line.
+
 On the screen, each errand offers: **done** (with a note for the agent), **skip**, **stale** (ask the agent whether it
 still matters), **unclear** (ask the agent to rewrite it, with what is missing; stale and unclear take it off your list until the
 agent files it again, `r` brings it back), **open the page** (`l`, when it has a link), **stage it** (ask the agent to set it

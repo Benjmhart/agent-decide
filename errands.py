@@ -8,7 +8,7 @@ decide is for your decisions, errands for your hands).
   errands again [--here]      the screen from the errand you closed last (p in the screen goes back too): reopen one
                               done or dropped by mistake
   errands list [--here]       the list as text, grouped by machine (what `errands` prints to a pipe or an agent)
-  errands add --at HOST --done-if TEXT --why TEXT [--task ID] [--from WHEN] [--again] [--no-page] [--only-human WHY] [--link URL [--browser NAME] [--point "TEXT|LABEL"]... [--js CODE|@FILE]]... WHAT
+  errands add --at HOST --done-if TEXT --why TEXT [--task ID] [--from WHEN] [--after ID]... [--again] [--no-page] [--only-human WHY] [--link URL [--browser NAME] [--point "TEXT|LABEL"]... [--js CODE|@FILE]]... WHAT
                               an agent: you must do WHAT at HOST (or said you will when you are there). First check
                               the machine's logs and state yourself: file only what a person must do or judge.
                               WHAT is the smallest piece only a person can do (a sign-in, a token, a key to touch,
@@ -30,6 +30,8 @@ decide is for your decisions, errands for your hands).
                               placeholder, name or "css:SELECTOR"): the form filled for them; leave submitting to them.
                               --link again for another page (each --browser/--point/--js belongs to the --link before it).
                               --from 2026-12-09 or "2026-12-09 09:00": hidden until then, when it becomes relevant
+                              --after ID (again for more): hidden until errand ID is off the list (done, dropped or
+                              sent back), so the person never meets a step before the ones it needs
   errands done ID [NOTE]      done: removes it and tells the agent that filed it (a prompt), NOTE included
   errands drop ID [REASON]    no longer needed: removes it without telling anyone
 
@@ -147,9 +149,12 @@ def script_item(m, ms, s, why, ops_from, via="herdr"):
     return e
 
 
-def now_and_later(items):
-    """(errands to show now, those whose --from is still ahead)."""
-    return [e for e in items if not later(e)], [e for e in items if later(e)]
+def now_and_later(items, every=None):
+    """(errands to show now, those whose --from is still ahead, those --after an errand still open in every)."""
+    open_ids = {x["id"] for x in (items if every is None else every) if x.get("id")}
+    waits = [e for e in items if set(e.get("after") or ()) & open_ids]
+    return ([e for e in items if not later(e) and e not in waits], [e for e in items if later(e) and e not in waits],
+            waits)
 
 
 def who(e):
@@ -195,10 +200,9 @@ A script waiting for you has no id: run it, and its .log takes it off the list."
 
 
 def show(here=False):
-    ms, items, off = gather()
-    if here:
-        items = [e for e in items if e["at"] == HOST]
-    items, ahead = now_and_later(items)
+    ms, every, off = gather()
+    items = [e for e in every if e["at"] == HOST] if here else every
+    items, ahead, waits = now_and_later(items, every)
     width = min(shutil.get_terminal_size((100, 24)).columns, 120) - 1
     if not items:
         print("no errands" + (" here" if here else ""))
@@ -216,6 +220,9 @@ def show(here=False):
     if ahead:
         print(f"\nlater: {len(ahead)} more, hidden until their date (" +
               ", ".join(f"{e['id']} from {later(e):%Y-%m-%d %H:%M}" for e in sorted(ahead, key=later)) + ")")
+    if waits:
+        print(f"\nwaiting: {len(waits)} more, hidden until the errands they come after are off the list (" +
+              ", ".join(f"{e['id']} after {' '.join(e['after'])}" for e in waits) + ")")
     if off:
         print(f"\nnot checked (unreachable): {' '.join(off)}")
     if items:
@@ -253,7 +260,7 @@ def tui(scr, here=False, back=0):
     scr.keypad(True)
     scr.timeout(1000)
     ms, items, off = gather()
-    todo = order(now_and_later([e for e in items if e["at"] == HOST] if here else items)[0])
+    todo = order(now_and_later([e for e in items if e["at"] == HOST] if here else items, items)[0])
     open_ids = {e["id"] for e in items}
     closed = [dict(h["errand"], _closed=h["closed"], _closed_at=h.get("at")) for h in history("errands")
               if h["errand"]["id"] not in open_ids and (not here or h["errand"]["at"] == HOST)]
@@ -511,7 +518,7 @@ def links_of(e):
 
 def add(args):
     at, why, what, task, frm, ls = None, "", [], None, None, []   # ls: [url, browser, points] per --link
-    done_if, again, no_page, only = None, False, False, None
+    done_if, again, no_page, only, after = None, False, False, None, []
     while args:
         a = args.pop(0)
         if a == "--at" and args: at = args.pop(0)
@@ -522,6 +529,7 @@ def add(args):
         elif a == "--why" and args: why = args.pop(0)
         elif a == "--task" and args: task = args.pop(0)
         elif a == "--from" and args: frm = args.pop(0)
+        elif a == "--after" and args: after.append(args.pop(0))
         elif a == "--link" and args: ls.append([args.pop(0), None, [], None])
         elif a == "--browser" and args and ls: ls[-1][1] = args.pop(0)
         elif a == "--point" and args and ls: ls[-1][2].append(args.pop(0))
@@ -570,6 +578,11 @@ def add(args):
     extra = {"task": task, "done_if": done_if} if task else {"done_if": done_if}
     if only:
         extra["only_human"] = only
+    for x in after:   # the person meets it only once these are off the list
+        if not os.path.exists(os.path.join(DIR, x + ".json")):
+            refuse(f"errands add: --after {x}: no open errand {x} filed here (`errands list` shows the ids)")
+    if after:
+        extra["after"] = after
     if frm:
         extra["from"] = from_time(frm) or sys.exit(f'errands add: --from {frm}: an ISO date or date and time '
                                                     '("2026-12-09" or "2026-12-09 09:00")')

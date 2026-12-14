@@ -93,6 +93,10 @@ After they open it, the tab is yours: `tabs use --browser <name> --task "story 3
 ask`: it stays hidden from them until then (a renewal due next week, a check after a release), so file it now
 instead of remembering to later.
 
+**Needs an earlier errand?** `errands add --after ID` (the earlier one's id; again for more): it stays hidden until
+that errand is off their list, so they never meet a step whose prerequisite they haven't done. File the whole
+sequence at once.
+
 `errands done` on their side prompts you with `[errands] ... did ...`: carry on from there. `errands drop <id>` yours
 when it stops mattering. A decision is never an errand, and an errand is never left to your reply alone.
 

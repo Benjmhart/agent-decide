@@ -240,6 +240,21 @@ try:
     x = next(x for x in e.gather()[1] if x["id"] and "soon-gone" in x["what"])
     assert x["_gone"] == [_g] and "no longer exists" in e.card(x, 1, 200), x
     os.remove(os.path.join(e.DIR, x["id"] + ".json"))
+    # --after: hidden until the errand it comes after is off the list
+    assert "no open errand zz99" in _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "--after", "zz99", "plug", "it"])
+    assert _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "unplug", "the", "dock"]) == ""
+    pre = next(x for x in e.gather()[1] if x["id"] and "unplug the dock" in x["what"])
+    assert _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "--after", pre["id"], "plug", "the", "dock", "back"]) == ""
+    its = e.gather()[1]
+    now, _, waits = e.now_and_later(its)
+    assert [x["what"] for x in waits] == ["plug the dock back"] and pre in now, waits
+    assert not e.now_and_later([x for x in its if x["id"] != pre["id"]])[2]   # pre gone: it shows
+    with contextlib.redirect_stdout(io.StringIO()) as o:
+        e.show()
+    assert "waiting: 1 more" in o.getvalue() and f"after {pre['id']}" in o.getvalue(), o.getvalue()
+    for x in its:
+        if "dock" in x["what"]:
+            os.remove(os.path.join(e.DIR, x["id"] + ".json"))
     # at another machine: its path is that machine's, neither refused here nor shown gone
     assert _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "run", _g]) == ""
     x = next(x for x in e.gather()[1] if x["id"] and "soon-gone" in x["what"])
