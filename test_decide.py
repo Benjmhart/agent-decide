@@ -595,6 +595,22 @@ else:
         assert not os.path.exists(os.path.join(t.errands.DIR, eid + ".json")), "the errand closed itself"
         assert next(x for x in json.load(open(t.FILE)) if x["id"] == tid)["look"] is None, "the 👉 went"
         assert d.history("errands")[-1].get("by") == "tabs wait"
+        # a flicker is not through: no URL for a moment (a reload), then the same page again (2026-12-14)
+        _pages, calls = t.pages, []
+        def flicker(port_):
+            calls.append(port_ == port)
+            n = calls.count(True)   # the 1st is wait's own state(); the next 2 polls see no URL
+            return [dict(p, url="") if p["id"] == tid and 2 <= n <= 3 else p for p in _pages(port_)]
+        with contextlib.redirect_stdout(io.StringIO()):
+            t.main(["look", tid[:8], "sign in", "--why", "t"])
+        t.pages = flicker
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                t.wait(tid[:8], "work", None, 0.15); raise AssertionError("an empty URL counted as through")
+        except SystemExit as x:
+            assert "still waiting" in str(x), x
+        finally:
+            t.pages = _pages
         # --until: the agent's own condition; and a human who closes the errand by hand ends the wait too
         with contextlib.redirect_stdout(io.StringIO()):
             t.main(["look", tid[:8], "approve", "--why", "t"])

@@ -502,7 +502,7 @@ def wait(arg, browser, until, minutes):
         port, tid, base = bs[b][0], p["id"], p["url"].split("#")[0]
         eid = (e.get("look") or {}).get("errand")
     path = eid and os.path.join(errands.DIR, eid + ".json")
-    end = time.time() + 60 * minutes
+    end, held = time.time() + 60 * minutes, []
     while time.time() < end:
         ps = pages(port)
         t = next((x for x in ps or [] if x["id"] == tid), None)
@@ -512,11 +512,13 @@ def wait(arg, browser, until, minutes):
         if path and not os.path.exists(path):
             return print(f"the human closed errand {eid} by hand; the tab is at {t['url'] if t else base}")
         url = (t or {}).get("url", base).split("#")[0]
-        try:
-            ok = bool(ws_eval(port, tid, until)) if until else url != base and not SIGNIN.search(url)
+        try:   # no URL (a reload or a navigation not yet committed) is not a new page
+            ok = url not in ("", "about:blank") and not url.startswith("chrome-error:") and (
+                bool(ws_eval(port, tid, until)) if until else url != base and not SIGNIN.search(url))
         except (OSError, ValueError):
             ok = False   # mid-navigation, or the condition throws until the page is there
-        if ok:
+        held = held + [url] if ok and (not held or held[-1] == url) else [url] if ok else []
+        if len(held) >= 3:   # the same page for 3 polls (~4 s): through, not a flicker
             if path:
                 with contextlib.suppress(OSError):
                     e_ = json.load(open(path, encoding="utf-8"))
