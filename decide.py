@@ -232,14 +232,16 @@ DECIDE_ASK = ("[decide] The user answers questions from one screen now. Your las
               "file that with `errands add`, an offer for later such as \"if X, tell me\", or a question they have already "
               "answered), file nothing: say in one line that you have no question for them, and end your turn. Otherwise restate it as "
               "a decide question: pipe JSON into `decide ask` (run `decide schema` for the format: the task's number and "
-              "name, 2-4 sentences of context, each question with its options and your recommendation). In your reply, "
+              "name, 2-4 sentences of context, each question with its options and your recommendation, or \"answer\": "
+              "\"short\" or \"long\" for one they answer in their own words). In your reply, "
               "write the same question out in full too (what happened, the options and their tradeoffs, your "
               "recommendation), so they can answer in your chat; don't just point them to decide. Then end your turn.")
 DECIDE_SCHEMA = """{"task": {"id": "story 0.15", "title": "macOS support"},
  "context": "2-4 sentences: what happened, why it needs the user, what each choice costs.",
  "questions": [{"header": "0.15 AC7", "question": "How should 0.15 close?", "multiSelect": false,
    "options": [{"label": "Merge, route to 0.21", "description": "Ships today; the flaky test moves to 0.21", "recommended": true},
-               {"label": "Hold 0.15 for green", "description": "Clean close, but blocks 0.16 a day or more"}]}],
+               {"label": "Hold 0.15 for green", "description": "Clean close, but blocks 0.16 a day or more"}]},
+   {"header": "0.16 name", "question": "What should the 0.16 release be called in the changelog?", "answer": "short"}],
  "link": {"url": "optional: the page the question is about", "browser": "personal",
           "point": [{"text": "Merge pull request", "label": "this merges it"}, {"sel": "#checks", "label": "the flaky test"}],
           "js": "optional: run in the page as it opens, e.g. await fill('Title', 'Fix the flaky test')"},
@@ -248,7 +250,9 @@ DECIDE_SCHEMA = """{"task": {"id": "story 0.15", "title": "macOS support"},
 Required: task.id and task.title; context of 2-4 full sentences (the user answers from the card alone, without your
 chat; with several questions, it covers each one: no row, ticket or term they must already know);
 each question with 2+ options, each option a description of its tradeoff; exactly one option recommended, or
-"no_recommendation": "why" on the question. The user can always type their own answer or open your pane: don't add
+"no_recommendation": "why" on the question. A question with no choices to offer (a name, a value, their view, an
+explanation) takes "answer": "short" (one line, typed on the card) or "long" (paragraphs, written in their editor)
+instead of options; a "suggestion" (optional) shows what you would write. The user can always type their own answer or open your pane: don't add
 those as options. "link" (optional): the user opens that page from the card, in that browser (a name from tabs' browsers
 file), with the "point" targets marked by point-here and "js" run first (fill(FIELD, VALUE) in scope: FIELD a label,
 placeholder, name or "css:SELECTOR"; fill the form, leave submitting to the user); leave the tab unopened yourself. Also write the question out in full in
@@ -277,6 +281,10 @@ def decide_valid(d):
     for i, q in enumerate(qs, 1):
         if not (isinstance(q, dict) and str(q.get("question") or "").strip()):
             return f'question {i} needs "question"'
+        if "answer" in q:   # an open question: typed, not picked
+            if q["answer"] not in ("short", "long") or "options" in q:
+                return f'question {i}: "answer" is "short" or "long", and takes the place of "options"'
+            continue
         os_ = q.get("options")
         if not (isinstance(os_, list) and len(os_) >= 2 and all(isinstance(o, dict) and str(o.get("label") or "").strip() for o in os_)):
             return f'question {i} needs at least two "options", each with a "label"'
@@ -678,6 +686,27 @@ def decide_pending(ms, asked):
         return [x for part in ex.map(lambda m: gather(m, ms, asked), ms) for x in part]
 
 
+def write_long(scr, q):
+    """A long answer, written in $VISUAL/$EDITOR (else nano, else vi) over the paused screen; "" when left empty."""
+    import tempfile
+    mark = "#> "   # the question, shown at the top; these lines are removed
+    with tempfile.NamedTemporaryFile("w+", suffix=".md", delete=False, encoding="utf-8") as f:
+        f.write("".join(mark + ln + "\n" for ln in (q["question"] + "\n(lines starting #> are removed; save and quit "
+                                                                   "to send, an empty answer sends nothing)").splitlines()))
+        f.write("\n" + (q.get("suggestion") or "") + "\n")
+    ed = os.environ.get("VISUAL") or os.environ.get("EDITOR") or shutil.which("nano") or "vi"
+    curses.def_prog_mode()
+    curses.endwin()
+    try:
+        subprocess.run(shlex.split(ed) + [f.name])
+        text = open(f.name, encoding="utf-8").read()
+    finally:
+        os.unlink(f.name)
+        curses.reset_prog_mode()
+        scr.refresh()
+    return "\n".join(ln for ln in text.splitlines() if not ln.startswith(mark)).strip()
+
+
 def selector_keys(d, answers):
     """The keys that give an open AskUserQuestion these answers, question by question: a digit picks (an option's
     place), the place after the options is "Type something." (then the text and Enter); a multi-select's digits tick
@@ -1006,11 +1035,13 @@ def decide_ui(scr, ms, back=0):
             while i < len(qs):
                 q = qs[i]
                 multi = bool(q.get("multiSelect"))
-                opts = sorted(enumerate(q["options"], 1), key=lambda x: not x[1].get("recommended"))
+                opts = sorted(enumerate(q.get("options") or [], 1), key=lambda x: not x[1].get("recommended"))
                 items = [("opt", x) for x in opts]
+                if q.get("answer"):   # an open question: the answer is typed (long: in their editor)
+                    items.append(("type", "✎ Write the answer (your editor opens)" if q["answer"] == "long" else "✎ Type the answer"))
                 if multi:
                     items.append(("done", "✔ Done: send the ticked ones"))
-                if prev or not (multi and d.get("source") == "selector"):  # a typed answer to an open multi-select needs the pane
+                if not q.get("answer") and (prev or not (multi and d.get("source") == "selector")):  # a typed answer to an open multi-select needs the pane
                     items.append(("type", "✎ Type an answer"))
                 if d.get("link"):
                     items.append(("link", f"🌐 Open the page, marked (l): {d['link']['url']}" +
@@ -1019,12 +1050,14 @@ def decide_ui(scr, ms, back=0):
                 body = [f"[{q.get('header') or 'question'}]" + (f"  {i + 1}/{len(qs)}" if len(qs) > 1 else ""), q["question"]]
                 if q.get("no_recommendation"):
                     body.append(f"No recommendation: {q['no_recommendation']}")
+                if q.get("suggestion"):
+                    body.append(f"Suggested: {q['suggestion']}")
                 while (r := ask(head, body, items, multi, cid=None if prev else ident(a, d, note))) and r[0] == "link":
                     threading.Thread(target=open_link, args=(d, who), daemon=True).start()   # then answer this one
                 if r is None:
                     return log
                 if r[0] == "type":
-                    text = prompt(scr, "Your answer: ")
+                    text = write_long(scr, q) if q.get("answer") == "long" else prompt(scr, "Your answer: ")
                     r = ("typed", text) if text else ("skip", None)
                 if r[0] == "browse":   # this card stays in the queue, unanswered; the chosen one comes next
                     cur = None if prev else ident(a, d, note)

@@ -27,6 +27,10 @@ decide ask <<'EOF'
 EOF
 ```
 
+**No choices to offer?** (a name, a value, their view, an explanation): `"answer": "short"` (one line on the card) or
+`"long"` (written in their editor) in place of `"options"`, with an optional `"suggestion"`. Ask it there too, not
+only in your chat.
+
 With several questions, the context explains each one: no row, ticket or term they must already know (a
 short question the context never mentions is refused). Then write the same question out in full in your reply (what happened, the options and their cost, your
 recommendation) and end your turn. They may answer in either place: their answer from `decide` arrives as a prompt;

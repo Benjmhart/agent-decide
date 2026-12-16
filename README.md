@@ -36,7 +36,8 @@ decide reads no screen and runs no model. It shows only question files the agent
 
 - **`decide ask`**: an agent pipes its question in as JSON (`decide schema` prints the format): the task's number
   and name, 2-4 sentences of context, each question with at least two options, each option's tradeoff, and the
-  agent's recommendation (or why it has none). A file missing any of these is refused with the reason, so you can
+  agent's recommendation (or why it has none). A question with nothing to pick from (a name, a value, your view)
+  is open instead: `"answer": "short"` is typed on the card, `"long"` opens your editor (`$VISUAL`/`$EDITOR`). A file missing any of these is refused with the reason, so you can
   answer from the card alone. It stays until decide sends the answer (a `/loop` wakeup or any other prompt leaves
   it). The agent withdraws it with `decide done` (you answered in its chat, or it no longer matters); a new `decide
   ask` replaces it.

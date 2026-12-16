@@ -31,6 +31,22 @@ good = {"task": {"id": "story 0.15", "title": "macOS support"}, "context": "CI i
                        "options": [{"label": "Merge", "description": "ships today, flaky test to 0.21", "recommended": True},
                                    {"label": "Hold", "description": "clean close, blocks 0.16 a day"}]}]}
 assert d.decide_valid(good) is None
+# an open question: typed, not picked (short on the card, long in the editor)
+_open = dict(good, questions=good["questions"] + [{"header": "name", "question": "What should the release be called in the changelog?", "answer": "short"}])
+assert d.decide_valid(_open) is None, d.decide_valid(_open)
+assert '"answer"' in d.decide_valid(dict(good, questions=[{"question": "Why?", "answer": "medium"}]))
+assert '"answer"' in d.decide_valid(dict(good, questions=[dict(good["questions"][0], answer="short")]))
+assert d.answer_text(_open, [("pick", 1), ("typed", "Ember")])[-1] == "name: Ember"
+_c = d.curses
+class _Cur:   # write_long pauses the screen around the editor
+    def __getattr__(self, n): return lambda *a: None
+d.curses, _ed = _Cur(), os.environ.get("VISUAL")
+os.environ["VISUAL"] = "sh -c 'printf \"line one\\nline two\\n\" >> \"$0\"'"
+try:
+    assert d.write_long(_Cur(), {"question": "Why?", "suggestion": ""}) == "line one\nline two"
+finally:
+    d.curses = _c
+    os.environ.pop("VISUAL") if _ed is None else os.environ.__setitem__("VISUAL", _ed)
 assert "task" in d.decide_valid(dict(good, task={"id": "1"}))
 assert '"from"' in d.decide_valid(dict(good, **{"from": "tomorrow"})) and d.decide_valid(dict(good, **{"from": "2999-01-01"})) is None
 # a question "from" a date still ahead is not shown (and its agent not nudged); once the date passes, it is
