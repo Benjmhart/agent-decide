@@ -695,6 +695,11 @@ def main(a):
             if not why:
                 errands.refuse('tabs look: --why TEXT is required (the tab has no --task): why the task exists, '
                                'shown on the errand')
+            for o in errands.mine_open():   # one step, one errand: not a second for a page the person already has
+                if (o.get("tab") or {}).get("id") == p["id"] or any(
+                        ln.get("url", "").split("#")[0] == p["url"].split("#")[0] for ln in errands.links_of(o)):
+                    sys.exit(f"tabs look: your errand {o['id']} (\"{o['what'][:80]}\") is already open for this page. "
+                             f"Wait on it (`tabs wait {p['id'][:8]}`), or `errands drop {o['id']}` and look again")
             fe = errands.file_errand(HOST, what, why or a[2], tab={"browser": b, "id": p["id"], "url": p["url"],
                                                              "title": p["title"]})
             e["look"] = {"reason": a[2], "at": time.time(), "errand": fe["id"]}

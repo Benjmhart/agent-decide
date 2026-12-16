@@ -256,6 +256,21 @@ try:
     x = next(x for x in e.gather()[1] if x["id"] and "soon-gone" in x["what"])
     assert x["_gone"] == [_g] and "no longer exists" in e.card(x, 1, 200), x
     os.remove(os.path.join(e.DIR, x["id"] + ".json"))
+    # a page without a marker: refused (point-here, not a hunt); a sign-in page needs none
+    assert "--point" in _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "--link", "https://console.example.test/",
+                                  "--only-human", "theirs", "approve the paste in the shell"])
+    assert _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "--link", "https://id.example.test/signin",
+                     "sign in to the console"]) == ""
+    _w = e.whoami
+    e.whoami = lambda: ("herdr", "w9:p9")
+    try:
+        assert _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "--link", "https://id.example.test/signin2", "sign in there"]) == ""
+        mine = e.mine_open()
+        assert [o["what"] for o in mine] == ["sign in there"], mine
+    finally:
+        e.whoami = _w
+    for x in [x for x in e.gather()[1] if x["id"] and "sign in t" in x["what"]]:
+        os.remove(os.path.join(e.DIR, x["id"] + ".json"))
     # --copy: on the card, and c puts it on the clipboard (a fake wl-copy here)
     assert _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "--copy", "ssh-add -l", "paste", "into", "a", "terminal"]) == ""
     x = next(x for x in e.gather()[1] if x["id"] and "into a terminal" in x["what"])
@@ -654,6 +669,20 @@ else:
         with contextlib.redirect_stdout(out):
             t.wait(tid[:8], "work", "false", 0.2)
         assert "closed errand" in out.getvalue() and "by hand" in out.getvalue(), out.getvalue()
+        # one step, one errand: a second look at a page whose errand is still open is refused
+        _w = t.errands.whoami
+        t.errands.whoami = lambda: ("herdr", "w8:p8")
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                t.main(["look", tid[:8], "approve", "--why", "t"])
+            try:
+                t.main(["look", tid[:8], "approve it", "--why", "t"]); raise AssertionError("a second look was filed")
+            except SystemExit as x:
+                assert "already open for this page" in str(x), x
+        finally:
+            t.errands.whoami = _w
+        for o in [o for o in json.load(open(t.FILE)) if o["id"] == tid]:
+            os.remove(os.path.join(t.errands.DIR, o["look"]["errand"] + ".json"))
         try:
             with contextlib.redirect_stdout(io.StringIO()):
                 t.main(["look", tid[:8], "approve", "--why", "t"])

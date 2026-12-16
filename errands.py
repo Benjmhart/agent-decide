@@ -43,7 +43,7 @@ yet (the script writes its .log when it runs); its OPS_FROM=<machine>:<pane> lin
 to, as an errand's filer. ERRANDS_STRICT=0 turns add's refusals into warnings. Standard library; shares decide.py's
 machine list and prompt.
 """
-import contextlib, json, os, re, shlex, shutil, subprocess, sys, textwrap, time
+import contextlib, glob, json, os, re, shlex, shutil, subprocess, sys, textwrap, time
 from decide import relayed, relay_bundle, relay_op, browse, remember, history, HOST, STATE_ROOT, from_time, later, when, machines, submit, git_repo, whoami, jump, key, prompt, curses
 
 DIR = os.path.join(STATE_ROOT, "errands")
@@ -515,6 +515,17 @@ def refuse(why):
         sys.exit(why)
 
 
+def mine_open():
+    """This agent's open errands filed on this machine."""
+    me, out = whoami()[1], []
+    for f in glob.glob(os.path.join(DIR, "*.json")):
+        with contextlib.suppress(OSError, ValueError):
+            o = json.load(open(f, encoding="utf-8"))
+            if me and o.get("agent", {}).get("pane") == me:
+                out.append(o)
+    return sorted(out, key=lambda o: o.get("added", ""))
+
+
 def file_errand(at, what, why="", **extra):
     """Write an errand file for this agent (tabs adds "tab"); the errand."""
     e = {"id": os.urandom(2).hex(), "at": at, "what": what, "why": why,
@@ -630,8 +641,17 @@ def add(args):
         for link in links:
             if why_not := tabs.link_valid(link):
                 sys.exit("errands add: " + why_not)
+            if not (link.get("point") or link.get("js") or tabs.SIGNIN.search(link["url"] + " " + what)):
+                refuse(f"errands add: --link {link['url']}: mark what they must find or click on it (--point "
+                       "\"TEXT|LABEL\" after the --link: point-here draws a box and an arrow there) and fill what you may "
+                       "(--js, every required field), so the page needs no search. A sign-in page needs neither")
         extra.update({"link": links[0]} if len(links) == 1 else {"links": links})
     e = file_errand(at, what, why, **extra)
+    earlier = [o for o in mine_open() if o["id"] != e["id"] and o["id"] not in after]
+    if earlier:
+        print("errands add: NOTE: your other open errands: " + "; ".join(f"{o['id']} \"{o['what'][:50]}\"" for o in earlier)
+              + f". If this one needs any of them done first: `errands drop {e['id']}` and file it again with --after ID",
+              file=sys.stderr)
     print(f"errand {e['id']}: at {at}: {e['what']}" + (f"\nhidden until {e['from']}" if frm else "") + "".join(
           f"\nlink: {u}, opened (and marked) when the user chooses it; after, `tabs use --browser {b or 'NAME'} "
           f"--task \"{task_of(e)}\" --for link {u}` is that tab" for u, b, *_ in ls))

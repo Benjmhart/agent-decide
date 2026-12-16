@@ -54,7 +54,18 @@ you truly can't).
 They do it from the card alone, at that machine, without your chat. So name the exact device or page (its URL or
 IP, the browser profile), every step as they will see it, the values to type, and what to tell you after. "Open
 port 8080 on the router" or "make a GitLab token" comes back as unclear: which router, where, which scopes, then
-what. Can you do it yourself (a browser you may drive, a script)? Do it, and file nothing, or only the part that is theirs.
+what. They clear the whole list in one pass, so each card must stand alone and come in order:
+
+- **Order:** a step that needs an earlier one is filed `--after ID`; file the sequence at once, first step first.
+- **A value from a page** (a token, an id) that a later step or script needs: an errand of its own, with `--link`
+  and a `--point` on exactly where the value is, and it says how to hand it over (`--copy` the command, or "paste
+  it into ..."); the script's errand comes `--after` it. Better: copy the value yourself from your own tab.
+- **Every page:** `--link` with `--point` on what they must find or click (a `>_` icon, a button), and `--js`
+  filling every required field you may fill; check the form's required fields before you file. A link with
+  neither is refused (a sign-in page excepted).
+- **One step, one errand:** `tabs look` on a page your open errand already covers is refused: wait on that one.
+
+Can you do it yourself (a browser you may drive, a script)? Do it, and file nothing, or only the part that is theirs.
 A script they must run (sudo, a password, a key to touch) goes in the scripts folder (`$ERRANDS_SCRIPTS`, else `$OPS`,
 else `~/.local/state/ops`) with a `# NEEDS-HUMAN: why` line and `OPS_FROM=<machine>:<your pane>`; it is listed until
 its `.log` appears. The checks are English heuristics; `ERRANDS_STRICT=0` makes them warnings when one misfires.
