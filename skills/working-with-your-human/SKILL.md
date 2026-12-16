@@ -97,6 +97,9 @@ After they open it, the tab is yours: `tabs use --browser <name> --task "story 3
 ask`: it stays hidden from them until then (a renewal due next week, a check after a release), so file it now
 instead of remembering to later.
 
+**Something they must paste?** (a command, an address, a value): `errands add --copy TEXT` (again for more); `c` on
+their screen puts it on their clipboard. Never a secret: errand files are plain JSON.
+
 **Needs an earlier errand?** `errands add --after ID` (the earlier one's id; again for more): it stays hidden until
 that errand is off their list, so they never meet a step whose prerequisite they haven't done. File the whole
 sequence at once.

@@ -95,6 +95,10 @@ laptop's browser (by the same name, from that machine's browsers file). `TABS_OP
 `"from"` the same in `decide ask`: hidden until then, so an errand or question appears when it becomes relevant, not
 before. `errands list` names the hidden ones on a last "later" line; `errands done` and `drop` still find them.
 
+**Something to paste.** `errands add --copy TEXT` (again for more): the card shows it and `c` on the screen puts it on
+your clipboard (wl-copy, xclip, xsel, pbcopy or clip; else the terminal's own clipboard, OSC 52). Not for secrets:
+errand files are plain JSON.
+
 **After another.** `errands add --after ID` (again for more): hidden until errand ID is off the list, so a step never
 reaches the person before the steps it needs. `errands list` names these on a "waiting" line.
 

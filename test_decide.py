@@ -256,6 +256,18 @@ try:
     x = next(x for x in e.gather()[1] if x["id"] and "soon-gone" in x["what"])
     assert x["_gone"] == [_g] and "no longer exists" in e.card(x, 1, 200), x
     os.remove(os.path.join(e.DIR, x["id"] + ".json"))
+    # --copy: on the card, and c puts it on the clipboard (a fake wl-copy here)
+    assert _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "--copy", "ssh-add -l", "paste", "into", "a", "terminal"]) == ""
+    x = next(x for x in e.gather()[1] if x["id"] and "into a terminal" in x["what"])
+    assert x["copy"] == ["ssh-add -l"] and "Copy: ssh-add -l" in e.card(x, 1, 200), x
+    os.remove(os.path.join(e.DIR, x["id"] + ".json"))
+    _bin = tempfile.mkdtemp(); _clip = os.path.join(_bin, "clip.txt")
+    open(os.path.join(_bin, "wl-copy"), "w").write(f"#!/bin/sh\ncat > {_clip}\n"); os.chmod(os.path.join(_bin, "wl-copy"), 0o755)
+    _path = os.environ["PATH"]; os.environ["PATH"] = _bin + os.pathsep + _path
+    try:
+        assert e.to_clipboard("ssh-add -l") == "copied (wl-copy)" and open(_clip).read() == "ssh-add -l"
+    finally:
+        os.environ["PATH"] = _path
     # --after: hidden until the errand it comes after is off the list
     assert "no open errand zz99" in _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "--after", "zz99", "plug", "it"])
     assert _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "unplug", "the", "dock"]) == ""
