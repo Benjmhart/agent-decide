@@ -255,6 +255,10 @@ DECIDE_SCHEMA = """{"task": {"id": "story 0.15", "title": "macOS support"},
           "js": "optional: run in the page as it opens, e.g. await fill('Title', 'Fix the flaky test')"},
  "from": "optional: 2026-12-09 or 2026-12-09 09:00: hidden from the user until then (when it becomes relevant)",
  "repo": "optional: defaults to this folder's git repo"}
+A grill round (rounds of questions, each with your recommendation): give each question "recommend" (your
+recommended answer, worded so "yes" accepts it) in place of "options"; the question itself carries its own context
+(what it is about, the choices a/b/c, 80+ characters), so one round can cover unrelated topics. They answer yes, in
+their own words ("a, with mini bosses b"), or Y: yes to all the rest. Number the headers (Q1, Q2...).
 Required: task.id and task.title; context of 2-4 full sentences (the user answers from the card alone, without your
 chat; with several questions, it covers each one: no row, ticket or term they must already know);
 each question with 2+ options, each option a description of its tradeoff; exactly one option recommended, or
@@ -290,8 +294,16 @@ def decide_valid(d):
         if not (isinstance(q, dict) and str(q.get("question") or "").strip()):
             return f'question {i} needs "question"'
         if "answer" in q:   # an open question: typed, not picked
-            if q["answer"] not in ("short", "long") or "options" in q:
+            if q["answer"] not in ("short", "long") or "options" in q or "recommend" in q:
                 return f'question {i}: "answer" is "short" or "long", and takes the place of "options"'
+            continue
+        if "recommend" in q:   # a grill question: "yes" takes the recommendation, anything else is typed
+            if not str(q["recommend"] or "").strip() or "options" in q or "answer" in q:
+                return (f'question {i}: "recommend" is your recommended answer, worded so "yes" accepts it; it takes '
+                        'the place of "options" and "answer"')
+            if len(q["question"]) < 80:
+                return (f'question {i} ({q.get("header") or q["question"][:30]}): a grill question carries its own '
+                        'context: write what it is about and the choices in full sentences (80+ characters)')
             continue
         os_ = q.get("options")
         if not (isinstance(os_, list) and len(os_) >= 2 and all(isinstance(o, dict) and str(o.get("label") or "").strip() for o in os_)):
@@ -409,6 +421,12 @@ def decide_ask(text):
     if "from" in d:
         d["from"] = from_time(d["from"])
     decide_write(d, pane, "ask", via)
+    if any(q.get("recommend") for q in d["questions"]) and not later(d):
+        return ("decide ask: grill round written. Keep it out of your chat: say in one line that the round is in decide "
+                "(how many questions, on what) and end your turn. Their answers arrive as one prompt, in their own words "
+                "(\"yes\" names your recommendation). Write what is settled into your brief file, then ask the next round "
+                "the same way (decide waits 3 minutes for it), until nothing is open; the last round asks them to confirm "
+                "the brief. If they answer in your chat instead, run `decide done`.")
     if later(d):
         return (f"decide ask: written; the user sees it from {d['from']} (hidden until then). Say so in your reply, "
                 "with the question in full, and end your turn. Their answer arrives as a prompt; `decide done` withdraws it.")
@@ -736,7 +754,7 @@ def selector_keys(d, answers):
 def answer_text(d, answers):
     lines = []
     for q, (kind, v) in zip(d["questions"], answers):
-        said = v if kind == "typed" else ", ".join(q["options"][n - 1]["label"] for n in sorted(v)) or "none of them" \
+        said = f"yes (your recommendation: {q['recommend']})" if kind == "yes" else v if kind == "typed" else ", ".join(q["options"][n - 1]["label"] for n in sorted(v)) or "none of them" \
             if q.get("multiSelect") else q["options"][v - 1]["label"]
         lines.append(f"{q.get('header') or q['question']}: {said}")
     return lines
@@ -794,6 +812,7 @@ STAGE_ASK = ("[decide] The user is about to answer your question ({task}) and wa
              "again: their answer still comes through decide.")
 RESTATE_WAIT = 90   # s an agent asked in prose gets to restate it with `decide ask` before it shows as a card
 FOLLOWUP_WAIT = 8   # s decide stays open after the last answer, for the agent's next question
+GRILL_WAIT = 180   # s it stays open after a grill round's answers, for the agent's next round
 
 
 def decide_ui(scr, ms, back=0):
@@ -813,7 +832,8 @@ def decide_ui(scr, ms, back=0):
     reopen = set()
     # a card left partway (o, Tab) keeps the answers already given and resumes at the next question
     partial = {}
-    lock, S = threading.Lock(), {"cards": [], "restating": {}, "polls": 0, "sending": 0, "quiet": time.time(), "run": True}
+    lock, S = threading.Lock(), {"cards": [], "restating": {}, "polls": 0, "sending": 0, "quiet": time.time(), "run": True,
+                                 "grill": None}   # who answered a grill round last; its next round is waited for
     ident = lambda a, d, note: (a["machine"], a["pane_id"], d and d.get("id"), note)
     who_of = lambda a: f"{a['workspace']} on {a['host']}"
     PROSE = "asked in prose"
@@ -935,6 +955,8 @@ def decide_ui(scr, ms, back=0):
                 return ("browse", None)
             elif c == "l" and any(k == "link" for k, _ in items):
                 return ("link", None)
+            elif c == "Y" and any(k == "yesall" for k, _ in items):
+                return ("yesall", None)
             elif c in ("b", "e") and any(k == "stage_here" for k, _ in items):
                 return ("stage_here" if c == "b" else "stage_on", None)
             elif kind == "opt" and multi and c in (" ", "enter"):
@@ -1016,11 +1038,12 @@ def decide_ui(scr, ms, back=0):
                         busy = S["sending"] or S["restating"] or not S["polls"]
                         if busy:
                             S["quiet"] = time.time()
-                        done = not busy and (not seen or time.time() - S["quiet"] > FOLLOWUP_WAIT)
+                        done = not busy and (not seen or time.time() - S["quiet"] > (GRILL_WAIT if S["grill"] else FOLLOWUP_WAIT))
                     if done:
                         return log
                     show([("decide", curses.A_BOLD)], ["Looking for questions on " + ", ".join(v[0] for v in ms.values()) + "…"
-                          if not S["polls"] else "Nothing to answer right now; checking for follow-ups. p goes back to an earlier answer."], [], 0, set(), False)
+                          if not S["polls"] else (f"Waiting for {S['grill']}'s next grill round (q quits)." if S["grill"] else
+                          "Nothing to answer right now; checking for follow-ups.") + " p goes back to an earlier answer."], [], 0, set(), False)
                     c = key(scr)
                     if c in ("q", "esc"):
                         return log
@@ -1073,11 +1096,17 @@ def decide_ui(scr, ms, back=0):
                 multi = bool(q.get("multiSelect"))
                 opts = sorted(enumerate(q.get("options") or [], 1), key=lambda x: not x[1].get("recommended"))
                 items = [("opt", x) for x in opts]
+                if q.get("recommend"):   # a grill question: yes, or their own words (often a partial pick: "a, with b")
+                    left = sum(bool(x.get("recommend")) for x in qs[i:])
+                    items += [("yes", f"✔ Yes: {q['recommend']}"), ("type", "✎ Answer in your own words"),
+                              ("long", "✎ Answer in your editor")]
+                    if left > 1:
+                        items.append(("yesall", f"✔ Yes to all {left} recommendations left on this card (Y)"))
                 if q.get("answer"):   # an open question: the answer is typed (long: in their editor)
                     items.append(("type", "✎ Write the answer (your editor opens)" if q["answer"] == "long" else "✎ Type the answer"))
                 if multi:
                     items.append(("done", "✔ Done: send the ticked ones"))
-                if not q.get("answer") and (prev or not (multi and d.get("source") == "selector")):  # a typed answer to an open multi-select needs the pane
+                if not q.get("answer") and not q.get("recommend") and (prev or not (multi and d.get("source") == "selector")):  # a typed answer to an open multi-select needs the pane
                     items.append(("type", "✎ Type an answer"))
                 if d.get("link"):
                     items.append(("link", f"🌐 Open the page, marked (l): {d['link']['url']}" +
@@ -1107,8 +1136,13 @@ def decide_ui(scr, ms, back=0):
                     threading.Thread(target=stage, args=(a, d, who, on), daemon=True).start()
                 if r is None:
                     return log
-                if r[0] == "type":
-                    text = write_long(scr, q) if q.get("answer") == "long" else prompt(scr, "Your answer: ")
+                if r[0] == "yesall":
+                    while i < len(qs) and qs[i].get("recommend"):
+                        answers.append(("yes", None))
+                        i += 1
+                    continue
+                if r[0] in ("type", "long"):
+                    text = write_long(scr, q) if q.get("answer") == "long" or r[0] == "long" else prompt(scr, "Your answer: ")
                     r = ("typed", text) if text else ("skip", None)
                 if r[0] == "browse":   # this card stays in the queue, unanswered; the chosen one comes next
                     cur = None if prev else ident(a, d, note)
@@ -1147,6 +1181,7 @@ def decide_ui(scr, ms, back=0):
             if answers:
                 with lock:
                     S["sending"] += 1
+                    S["grill"] = who if any(q.get("recommend") for q in qs) else S["grill"]
                 threading.Thread(target=send, args=(a, d, answers, prev), daemon=True).start()
                 if prev:
                     pos -= 1

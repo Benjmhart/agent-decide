@@ -36,6 +36,31 @@ short question the context never mentions is refused). Then write the same quest
 recommendation) and end your turn. They may answer in either place: their answer from `decide` arrives as a prompt;
 if they answer in your chat, run `decide done` to withdraw the card.
 
+## A grill (rounds of questions): `decide ask`, round by round, off your chat
+
+When you must settle a whole plan with them (the grilling skill: rounds of numbered questions, each with your
+recommendation), put each round in decide instead of your chat. Each question takes `"recommend"` (your answer,
+worded so "yes" accepts it) in place of `"options"`, and carries its own context in `"question"` (what it is about,
+the choices a/b/c), so one round may cover unrelated topics:
+
+```
+decide ask <<'EOF'
+{"task": {"id": "M2 grill", "title": "Rocketpunch M2 controls, round 2"},
+ "context": "Round 2 of the M2 controls grill. Round 1 settled the pilot, the feel and the camera (briefs/rocketpunch-m2-controls-grill-2026-12-17.md).",
+ "questions": [
+  {"header": "Q1 energy", "question": "Energy gauge: (a) one gauge for dash, wall-run and specials, (b) a gauge for specials only, movement free, (c) none.", "recommend": "b, movement free"},
+  {"header": "Q2 failure", "question": "Failure: (a) restart the wave, (b) checkpoint at the lieutenant, (c) soulslike: drop progress, walk back to it.", "recommend": "b"}]}
+EOF
+```
+
+Then say one line in your reply ("round 2, 6 questions on M2 controls, is in decide") and end your turn. Their answers
+come back as one prompt, in their own words ("Q1: yes (your recommendation: ...)", "Q2: a, with mini bosses b");
+quote them verbatim where your project keeps its record. Write what is settled into your brief file in the repo
+(`briefs/<topic>-grill-<date>.md`: Settled per round, Open), then ask the next round the same way; decide waits 3
+minutes for it, so they answer round after round on one screen. Facts are yours to find (a subagent), never a question.
+The last round asks them to confirm the brief; act on it only after they do. To keep even the answers out of a busy
+thread (an orchestrator), hand the grill to an agent of its own in its own pane, with the brief's path.
+
 ## Something only they can do at a machine: `errands add`
 
 ```

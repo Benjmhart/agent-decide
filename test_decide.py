@@ -57,6 +57,12 @@ assert d.decide_valid(_open) is None, d.decide_valid(_open)
 assert '"answer"' in d.decide_valid(dict(good, questions=[{"question": "Why?", "answer": "medium"}]))
 assert '"answer"' in d.decide_valid(dict(good, questions=[dict(good["questions"][0], answer="short")]))
 assert d.answer_text(_open, [("pick", 1), ("typed", "Ember")])[-1] == "name: Ember"
+# a grill question: its own context, a recommendation "yes" accepts, no options
+_g = {"header": "Q1", "question": "Pilot: the red brawler from episode 1, or a new pilot made for this milestone? It sets the moveset.", "recommend": "the red brawler"}
+assert d.decide_valid(dict(good, questions=[_g, dict(_g, header="Q2")])) is None
+assert '"recommend"' in d.decide_valid(dict(good, questions=[dict(_g, recommend=" ")]))
+assert '"answer"' in d.decide_valid(dict(good, questions=[dict(_g, answer="short")]))
+assert "80+" in d.decide_valid(dict(good, questions=[dict(_g, question="Pilot?")]))
 _c = d.curses
 class _Cur:   # write_long pauses the screen around the editor
     def __getattr__(self, n): return lambda *a: None
@@ -817,6 +823,17 @@ if d.curses:
     d.decide_pending, d.submit, T_.open_link = old
     assert opened == [("https://example.com/settings", "lap")], (opened, asked, _log)
     assert len(asked) == 1 and asked[0][0] == "M" and "staged for them on h" in asked[0][1], asked
+    # a grill round: Enter says yes, their own words go verbatim, Y says yes to the rest; then decide waits for round 2
+    G = card("G")
+    G[1]["questions"] = [{"header": f"Q{n}", "question": f"Question {n}: which camera should the brawler fight use, given the lock-on we already have?",
+                          "recommend": f"pick {n}"} for n in (1, 2, 3, 4)]
+    sent, old = [], (d.decide_pending, d.decide_send, d.GRILL_WAIT)
+    d.decide_pending, d.GRILL_WAIT = (lambda ms, asked: [G] if not sent else []), 0.5
+    d.decide_send = lambda a, c, answers, ms: sent.append(answers) or "sent"
+    d.decide_ui(Slow(["enter", "down", "enter", "a", ",", " ", "b", "\n", "Y"]), {"": ("h", None)})
+    d.decide_pending, d.decide_send, d.GRILL_WAIT = old
+    assert [k for k, _ in sent[0]] == ["yes", "typed", "yes", "yes"] and sent[0][1][1] == "a, b", sent
+    assert d.answer_text(G[1], sent[0])[:2] == ["Q1: yes (your recommendation: pick 1)", "Q2: a, b"]
 
 # decide-broker: a bench is the socket it came in on; it asks, files errands and collects answers, nothing else
 os.environ["XDG_RUNTIME_DIR"] = tempfile.mkdtemp()
