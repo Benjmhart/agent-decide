@@ -179,14 +179,14 @@ def key(scr, paste=False):
 
 def prompt(scr, label):
     """A line typed at the bottom; Esc returns ""."""
-    h, w = scr.getmaxyx()
     curses.curs_set(1)
     s = ""
     while True:
-        tail = (label + s)[-(w - 1):]
-        scr.move(h - 1, 0)
-        scr.clrtoeol()
-        scr.addstr(h - 1, 0, tail)
+        h, w = scr.getmaxyx()   # each time: the pane may have been resized while typing (it crashed: wmove ERR)
+        with contextlib.suppress(curses.error):   # a pane too small to draw in: keep the typing, draw again later
+            scr.move(h - 1, 0)
+            scr.clrtoeol()
+            scr.addstr(h - 1, 0, (label + s)[-max(1, w - 1):])
         c = key(scr, paste=True)
         if c == "enter":
             break
