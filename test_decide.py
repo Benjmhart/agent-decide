@@ -28,7 +28,7 @@ os.chmod(os.path.join(FAKE, "decide-connector-fake"), 0o755)
 os.environ["PATH"] = FAKE + os.pathsep + os.environ["PATH"]
 ag = d.agents_on("", {"": (d.HOST, None)}, "fake")
 assert ag == [{"pane_id": "a1", "workspace": "proj", "agent": None, "agent_status": "blocked", "state_change_seq": 3,
-               "asked_in_prose": False, "via": "fake", "machine": "", "host": d.HOST}], ag
+               "asked_in_prose": False, "stalled": None, "via": "fake", "machine": "", "host": d.HOST}], ag
 import ident
 _iw, ident.whoami = ident.whoami, lambda pid=None: None   # as if not run from a pane (the tests may run in one)
 assert d.whoami() == (None, None)   # no HERDR_PANE_ID, no TMUX_PANE
@@ -880,4 +880,19 @@ except BrokenPipeError:
 B.PER_MINUTE, c = 10, Conn("beta")
 srv["beta"].bench.times.clear()
 assert all(c({"op": "list"})["ok"] for _ in range(10)) and "a minute" in c({"op": "list"})["error"]
+# a stalled agent: its session's last reply is Claude Code's API-error message; a later real reply clears it
+import importlib.machinery, importlib.util
+_l = importlib.machinery.SourceFileLoader("conn_herdr", os.path.join(os.path.dirname(os.path.abspath(__file__)), "connectors", "decide-connector-herdr"))
+CH = importlib.util.module_from_spec(importlib.util.spec_from_loader("conn_herdr", _l)); _l.exec_module(CH)
+_cc = tempfile.mkdtemp(); os.makedirs(os.path.join(_cc, "projects", "p"))
+os.environ["CLAUDE_CONFIG_DIR"] = _cc
+_tr = os.path.join(_cc, "projects", "p", "s1.jsonl")
+_err = {"type": "assistant", "isApiErrorMessage": True, "message": {"content": [{"type": "text", "text": "You've hit your weekly limit · resets 3pm"}]}}
+with open(_tr, "w") as fh:
+    fh.write(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "hi"}]}}) + "\n" + json.dumps(_err) + "\n"
+             + json.dumps({"type": "user", "message": {"content": "go on"}}) + "\n")
+assert CH.stalled("s1") == "You've hit your weekly limit · resets 3pm", CH.stalled("s1")
+with open(_tr, "a") as fh:
+    fh.write(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "back"}]}}) + "\n")
+assert CH.stalled("s1") is None and CH.stalled("nosuch") is None
 print("ok")

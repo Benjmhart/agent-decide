@@ -61,6 +61,11 @@ link opens its page there in that machine's browser, marked. Without a link, the
 there, and your answer still comes through decide. A Claude Code question box can't take a prompt while it waits, and
 a sandboxed bench can't open anything, so neither gets the agent asked.
 
+**A stalled agent** (in herdr, a Claude Code agent whose last reply is an API error: a usage limit, the server out of
+reach) is marked on its card in both screens, with the error. What you send it still arrives: Claude Code holds the
+prompt and carries on once the limit resets. Staging an errand of a stalled agent opens the errand's pages there
+itself instead of asking the agent; without a page, staging waits for the agent like everything else.
+
 ## errands: what only you can do, at a machine
 
 decide is for your decisions; `errands` is for your hands: a token to make in your browser on one machine, a key to

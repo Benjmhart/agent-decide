@@ -271,6 +271,19 @@ def tui(scr, here=False, back=0):
     seq, base = closed + todo, len(closed)
     log, busy = [], [0]
     lock = threading.Lock()
+    stalls = {}   # (machine, pane): why its agent stopped (a usage limit, an API error), from its connector
+
+    def look_stalls():
+        from decide import agents_on
+        for m, via in {(e.get("_am", e["_m"]), e["agent"].get("via") or "herdr") for e in todo if e["agent"].get("pane")}:
+            if m is not None:
+                for a in agents_on(m, ms, via):
+                    if a.get("stalled"):
+                        stalls[(m, a["pane_id"])] = a["stalled"]
+    threading.Thread(target=look_stalls, daemon=True).start()
+
+    def stall(e):
+        return stalls.get((e.get("_am", e["_m"]), e["agent"].get("pane")))
 
     def bg(what, fn):
         def run():
@@ -322,6 +335,9 @@ def tui(scr, here=False, back=0):
             put("Why you: " + e["only_human"])
         if e.get("done_if"):
             put("Done if: " + e["done_if"])
+        if stall(e):
+            put(f"⚠ Its agent is stalled: {stall(e)}. What you send it waits until it is back"
+                + ("; b/e open the page themselves." if e["id"] and links_of(e) else "."), curses.A_BOLD)
         for g in e.get("_gone") or []:
             put(f"⚠ {g} no longer exists: likely stale (t asks the agent)", curses.A_BOLD)
         if e.get("why"):
@@ -441,6 +457,13 @@ def tui(scr, here=False, back=0):
                     if j is None:
                         continue   # backed out: still this errand
                     on = names[j]
+                if stall(e) and links_of(e):   # its agent can't set it up now: open its pages there, marked
+                    import tabs
+                    owner = {x: e["agent"].get(x) for x in ("via", "pane", "repo", "machine")}
+                    key_ = "" if on == HOST else next((m for m, v in ms.items() if v[0] == on), "")
+                    for ln in links_of(e):
+                        bg(f"{e['id']} link on {on}", lambda ln=ln, owner=owner, e=e, key_=key_: tabs.open_link(ln, owner, task_of(e), on=key_))
+                    continue   # the same errand: do it there
                 bg(f"{e['id']} stage on {on}", lambda e=e, f=fill, on=on: tell(e, STAGE.format(**f, on=on, note="")))
             elif k == "x":
                 bg(f"{e['id']} dropped", lambda e=e: close_one(e, ms, "", False, quiet=True))

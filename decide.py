@@ -658,7 +658,8 @@ def agents_on(m, ms, via=None):
             continue
         out += [{"pane_id": a["id"], "workspace": a.get("name") or a["id"], "agent": a.get("agent"),
                  "agent_status": a.get("state") or "unknown", "state_change_seq": a.get("seq"),
-                 "asked_in_prose": bool(a.get("asked_in_prose")), "via": c, "machine": m, "host": ms[m][0]}
+                 "asked_in_prose": bool(a.get("asked_in_prose")), "stalled": a.get("stalled"), "via": c, "machine": m,
+                 "host": ms[m][0]}
                 for a in ags if isinstance(a, dict) and a.get("id")]
     return out
 
@@ -1057,6 +1058,9 @@ def decide_ui(scr, ms, back=0):
             if prev:
                 head.append((f"↺ Answered {when(prev.get('at')) or 'earlier'}: " + "; ".join(prev["said"])
                              + ". A new answer goes to the agent as a change (s: forward, p: further back).", curses.A_BOLD))
+            if a.get("stalled"):
+                head.append((f"⚠ Its agent is stalled: {a['stalled']}. Your answer waits in its prompt until it is back"
+                             + ("" if d.get("link") else "; so does staging") + ".", curses.A_BOLD))
             if d.get("context"):
                 head.append((d["context"], 0))
             qs = d["questions"]

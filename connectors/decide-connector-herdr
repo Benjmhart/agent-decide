@@ -8,6 +8,8 @@ The connector interface (any executable named decide-connector-NAME on PATH; JSO
                           idle | working | blocked | done | unknown. seq changes whenever the agent's state does.
                           asked_in_prose: it ended its turn asking a question in prose (decide nudges it to restate).
                           cwd (optional): its folder, so a script's OPS_FROM can name the agent by its repo
+                          stalled (optional): why it stopped, when its last reply was an API error (a usage limit,
+                          the server unreachable): a prompt waits until it is back
   prompt ID TEXT          send TEXT to agent ID as a prompt (submitted)
   keys ID KEY...          press keys in agent ID (digits, tab, enter, ...)
   text ID TEXT            type TEXT into agent ID without submitting
@@ -49,6 +51,26 @@ def boxed(pane):
     return len(r) >= 2 and any(ln.strip().removeprefix("❯").strip() for ln in t[r[-2] + 1:r[-1]])
 
 
+def stalled(sid):
+    """The text of the session's last reply when Claude Code wrote it for an API error (isApiErrorMessage: "You've hit
+    your weekly limit · resets 3pm", "API Error: Can't reach the API server"), else None."""
+    root = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    for path in glob.glob(os.path.join(root, "projects", "*", f"{sid}.jsonl")):
+        with open(path, "rb") as fh:
+            fh.seek(max(0, os.path.getsize(path) - 65536))
+            lines = fh.read().splitlines()
+        for ln in reversed(lines):
+            try:
+                d = json.loads(ln)
+            except ValueError:
+                continue
+            if d.get("type") == "assistant":
+                if not d.get("isApiErrorMessage"):
+                    return None
+                return " ".join(c.get("text", "") for c in d["message"]["content"] if isinstance(c, dict)).strip() or "API error"
+    return None
+
+
 def agents():
     ags = json.loads(herdr("agent", "list"))["result"]["agents"]
     ws = {w["workspace_id"]: w.get("label") or w["workspace_id"]
@@ -56,7 +78,9 @@ def agents():
     return [{"id": a["pane_id"], "name": ws.get(a.get("workspace_id"), a.get("workspace_id")), "agent": a.get("agent"),
              "state": a.get("agent_status") or "unknown", "seq": a.get("state_change_seq"), "cwd": a.get("cwd"),
              # herdr-queues marks an agent whose last turn ended in a question (❓)
-             "asked_in_prose": bool((a.get("tokens") or {}).get("queues_asks")) and a.get("agent") == "claude"}
+             "asked_in_prose": bool((a.get("tokens") or {}).get("queues_asks")) and a.get("agent") == "claude",
+             "stalled": stalled(sid) if (sid := (a.get("agent_session") or {}).get("value")) and a.get("agent") == "claude"
+             and a.get("agent_status") in ("idle", "done") else None}
             for a in ags if not (a.get("tokens") or {}).get("queues_heading_for")]   # herdr-queues' heading rows
 
 
