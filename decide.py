@@ -787,6 +787,10 @@ def decide_resend(h, answers, ms):
     return "; ".join(said) + ": sent as a changed answer"
 
 
+STAGE_ASK = ("[decide] The user is about to answer your question ({task}) and wants what it is about staged for them on {on}: "
+             "open the page or app it needs there in the right browser profile (`tabs use`; signed in where you can, "
+             "fields filled as far as you may), then say in your reply that it is ready and where. Don't ask the question "
+             "again: their answer still comes through decide.")
 RESTATE_WAIT = 90   # s an agent asked in prose gets to restate it with `decide ask` before it shows as a card
 FOLLOWUP_WAIT = 8   # s decide stays open after the last answer, for the agent's next question
 
@@ -891,6 +895,7 @@ def decide_ui(scr, ms, back=0):
                 put(f"{'❯' if i == sel else ' '}   {v}", on)
         put("")
         put(("Enter choose · ↑/↓ move" + (" · space tick" if multi else "") + " · o open the agent's chat · s skip · "
+             + ("b stage here · e stage on… · " if any(k == "stage_here" for k, _ in items) else "")
              if items else "") + "Tab list all · p back · q quit", curses.A_DIM)
         st, lg = status()
         for ln in st + lg[-max(0, h - y - 1 - len(st)):]:
@@ -929,10 +934,29 @@ def decide_ui(scr, ms, back=0):
                 return ("browse", None)
             elif c == "l" and any(k == "link" for k, _ in items):
                 return ("link", None)
+            elif c in ("b", "e") and any(k == "stage_here" for k, _ in items):
+                return ("stage_here" if c == "b" else "stage_on", None)
             elif kind == "opt" and multi and c in (" ", "enter"):
                 ticks ^= {v[0]}
             elif c == "enter":
                 return ("ticks", ticks) if kind == "done" else (kind, v)
+
+    def stage(a, d, who, on):
+        """Get what the card is about ready on machine `on` (a label, "" here): its page opened there, marked, when it
+        has a link; else its agent asked to stage it there."""
+        name = ms.get(on, (on,))[0]
+        try:
+            if d.get("link"):
+                import tabs
+                said = tabs.open_link(d["link"], d["agent"], (d.get("task") or {}).get("id") or "decision", on=on)
+            else:
+                submit(a["machine"], a["pane_id"], STAGE_ASK.format(task=(d.get("task") or {}).get("id") or "decision",
+                                                                    on=name), a["via"], ms)
+                said = "the agent is asked to set it up"
+        except (Exception, SystemExit) as x:   # no browsers file, machine or agent gone: say so, keep the screen
+            said = f"failed ({x})"
+        with lock:
+            log.append(f"{who}: staged on {name}: {said}")
 
     def open_link(d, who):
         import tabs
@@ -1054,14 +1078,29 @@ def decide_ui(scr, ms, back=0):
                 if d.get("link"):
                     items.append(("link", f"🌐 Open the page, marked (l): {d['link']['url']}" +
                                   (f" in {d['link']['browser']}" if d["link"].get("browser") else "")))
+                if d.get("link") or (d.get("source") != "selector" and a.get("via") != "bench"):
+                    what = "open the page there, marked" if d.get("link") else "ask the agent to set it up there"
+                    items += [("stage_here", f"▶ Stage it here ({HOST}): {what} (b)"),
+                              ("stage_on", f"▶ Stage it on a machine you choose: {what} (e)")]
                 items += [("open", "↗ Open the agent's chat (o)"), ("skip", "Skip")]
                 body = [f"[{q.get('header') or 'question'}]" + (f"  {i + 1}/{len(qs)}" if len(qs) > 1 else ""), q["question"]]
                 if q.get("no_recommendation"):
                     body.append(f"No recommendation: {q['no_recommendation']}")
                 if q.get("suggestion"):
                     body.append(f"Suggested: {q['suggestion']}")
-                while (r := ask(head, body, items, multi, cid=None if prev else ident(a, d, note))) and r[0] == "link":
-                    threading.Thread(target=open_link, args=(d, who), daemon=True).start()   # then answer this one
+                while (r := ask(head, body, items, multi, cid=None if prev else ident(a, d, note))) and r[0] in ("link", "stage_here", "stage_on"):
+                    if r[0] == "link":
+                        threading.Thread(target=open_link, args=(d, who), daemon=True).start()   # then answer this one
+                        continue
+                    on = ""
+                    if r[0] == "stage_on":
+                        labels = sorted(ms, key=lambda k: ms[k][0])
+                        j = browse(scr, "stage it on which machine?", [ms[k][0] for k in labels],
+                                   labels.index(a["machine"]) if a["machine"] in labels else 0)
+                        if j is None:
+                            continue   # backed out: still this question
+                        on = labels[j]
+                    threading.Thread(target=stage, args=(a, d, who, on), daemon=True).start()
                 if r is None:
                     return log
                 if r[0] == "type":

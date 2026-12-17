@@ -804,6 +804,19 @@ if d.curses:
     d.decide_ui(Slow(["enter", "o", "enter", "q"]), {"": ("h", None)})
     d.decide_pending, d.jump, d.decide_send = old
     assert sent == [[("pick", 1), ("pick", 1)]], sent
+    # b / e stage what a card is about: its page opened on the machine chosen (e), else its agent asked (b, here)
+    import tabs as T_
+    opened, asked, old = [], [], (d.decide_pending, d.submit, T_.open_link)
+    linked = card("L")
+    linked[1].update(link={"url": "https://example.com/settings"}, agent={"repo": "r", "machine": "h", "pane": "L"})
+    d.decide_pending = lambda ms, asked_: [linked, card("M")]
+    T_.open_link = lambda link, owner, task, on=None: opened.append((link["url"], on)) or "opened"
+    d.submit = lambda m, p, text, via="herdr", ms=None: asked.append((p, text))
+    _log = d.decide_ui(Slow(["e", "down", "enter", "s", "b", "q"]), {"": ("h", None), "lap": ("lap", "me@lap")})
+    time.sleep(0.3)
+    d.decide_pending, d.submit, T_.open_link = old
+    assert opened == [("https://example.com/settings", "lap")], (opened, asked, _log)
+    assert len(asked) == 1 and asked[0][0] == "M" and "staged for them on h" in asked[0][1], asked
 
 # decide-broker: a bench is the socket it came in on; it asks, files errands and collects answers, nothing else
 os.environ["XDG_RUNTIME_DIR"] = tempfile.mkdtemp()

@@ -56,6 +56,11 @@ or went is not answered. The file is removed once the answer is sent, and decide
 Sending and looking for new questions run in the background, so the next card comes up at once. After the last
 answer decide stays open 8 s for a follow-up question, and `q` quits at any time.
 
+**Stage it** before you answer, as on the errands screen: `b` here, or `e` on a machine you choose. A card with a
+link opens its page there in that machine's browser, marked. Without a link, the agent is asked to set the page or app up
+there, and your answer still comes through decide. A Claude Code question box can't take a prompt while it waits, and
+a sandboxed bench can't open anything, so neither gets the agent asked.
+
 ## errands: what only you can do, at a machine
 
 decide is for your decisions; `errands` is for your hands: a token to make in your browser on one machine, a key to
