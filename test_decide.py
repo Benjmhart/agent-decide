@@ -880,6 +880,12 @@ except BrokenPipeError:
 B.PER_MINUTE, c = 10, Conn("beta")
 srv["beta"].bench.times.clear()
 assert all(c({"op": "list"})["ok"] for _ in range(10)) and "a minute" in c({"op": "list"})["error"]
+# stale or unclear: the history records it as sent back (its --after dependents show, marked)
+with contextlib.redirect_stdout(io.StringIO()):
+    E2.add(["--done-if", "ok", "--why", "t", "--at", d.HOST, "--no-page", "check", "the", "fan"])
+_x = next(x for x in E2.gather()[1] if x["id"] and x.get("what") == "check the fan")
+E2.close_one(_x, {"": (d.HOST, None)}, "", False, quiet=True, how="sent back")
+assert d.history("errands")[-1]["closed"] == "sent back" and d.history("errands")[-1]["errand"]["id"] == _x["id"]
 # a stalled agent: its session's last reply is Claude Code's API-error message; a later real reply clears it
 import importlib.machinery, importlib.util
 _l = importlib.machinery.SourceFileLoader("conn_herdr", os.path.join(os.path.dirname(os.path.abspath(__file__)), "connectors", "decide-connector-herdr"))

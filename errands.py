@@ -271,6 +271,10 @@ def tui(scr, here=False, back=0):
     seq, base = closed + todo, len(closed)
     log, busy = [], [0]
     lock = threading.Lock()
+    last = {}
+    for h in history("errands"):
+        last[h["errand"]["id"]] = h.get("closed")
+    sent_back = {i for i, c in last.items() if c == "sent back"} - open_ids   # earlier steps sent back, not refiled
     stalls = {}   # (machine, pane): why its agent stopped (a usage limit, an API error), from its connector
 
     def look_stalls():
@@ -312,8 +316,20 @@ def tui(scr, here=False, back=0):
         """Stale or unclear: an errand leaves the list as it goes back, so the person never meets it again before the
         agent's rewrite; r reopens it. A script stays until its .log."""
         if e["id"]:
-            close_one(e, ms, "", False, quiet=True)
+            close_one(e, ms, "", False, quiet=True, how="sent back")
         return tell(e, text)
+
+    def release(e):
+        """Stale or unclear: the errands filed --after e show now, marked as waiting on it (sent_back), and are added
+        to this pass; the agent's message names them, to rewrite or drop too. The note for that message."""
+        if not e["id"]:
+            return ""
+        sent_back.add(e["id"])
+        deps = [x for x in items if e["id"] in (x.get("after") or ()) and x.get("id")]
+        seq.extend(x for x in deps if x not in seq and (not here or x["at"] == HOST) and not later(x))
+        return (" Your errands filed --after it now show to the user, marked as waiting on it: "
+                + "; ".join(f'{x["id"]} "{x.get("what", "")[:80]}"' for x in deps)
+                + ". Rewrite or drop them too if this changes them.") if deps else ""
 
     def draw(e, n, items_, sel):
         h, w = scr.getmaxyx()
@@ -335,6 +351,10 @@ def tui(scr, here=False, back=0):
             put("Why you: " + e["only_human"])
         if e.get("done_if"):
             put("Done if: " + e["done_if"])
+        for a_ in e.get("after") or []:
+            if a_ in sent_back:
+                put(f"⚠ Unmet prerequisite: errand {a_}, which this one comes after, was sent back to its agent "
+                    "(stale or unclear), not done.", curses.A_BOLD)
         if stall(e):
             put(f"⚠ Its agent is stalled: {stall(e)}. What you send it waits until it is back"
                 + ("; b/e open the page themselves." if e["id"] and links_of(e) else "."), curses.A_BOLD)
@@ -435,12 +455,14 @@ def tui(scr, here=False, back=0):
                 bg(f"{e['id']} done", lambda e=e, note=note: close_one(e, ms, note, True, quiet=True))
                 e["_closed"], e["_closed_at"] = "done", time.strftime("%Y-%m-%dT%H:%M:%S%z")
             elif k == "t":
-                bg(f"{e['id'] or e['script']} stale", lambda e=e, f=fill: send_back(e, globals()["STALE" + S].format(**f, note="")))
+                dep = release(e)
+                bg(f"{e['id'] or e['script']} stale", lambda e=e, f=fill, dep=dep: send_back(e, globals()["STALE" + S].format(**f, note=dep)))
                 if e["id"]:
                     e["_closed"], e["_closed_at"] = "sent back", time.strftime("%Y-%m-%dT%H:%M:%S%z")
             elif k == "u":
                 note = prompt(scr, "What is missing (Enter to skip): ")
-                bg(f"{e['id'] or e['script']} unclear", lambda e=e, f=fill, note=note: send_back(e, globals()["UNCLEAR" + S].format(**f, note=f" The user: {note}" + ("" if note[-1] in ".?!" else ".") if note else "")))
+                dep = release(e)
+                bg(f"{e['id'] or e['script']} unclear", lambda e=e, f=fill, note=note, dep=dep: send_back(e, globals()["UNCLEAR" + S].format(**f, note=(f" The user: {note}" + ("" if note[-1] in ".?!" else ".") if note else "") + dep)))
                 if e["id"]:
                     e["_closed"], e["_closed_at"] = "sent back", time.strftime("%Y-%m-%dT%H:%M:%S%z")
             elif k == "m":
@@ -688,8 +710,9 @@ def close(eid, note, tell):
     close_one(hit[0], ms, note, tell)
 
 
-def close_one(e, ms, note, tell, quiet=False):
-    """Remove the errand; with tell, prompt the agent that filed it. Prints what happened, or returns it (quiet)."""
+def close_one(e, ms, note, tell, quiet=False, how=None):
+    """Remove the errand; with tell, prompt the agent that filed it. Prints what happened, or returns it (quiet).
+    how: what the history records (default done or dropped; "sent back" for stale or unclear)."""
     out = []
     print_ = out.append if quiet else print
     eid, m = e["id"], e["_m"]
@@ -706,7 +729,7 @@ def close_one(e, ms, note, tell, quiet=False):
             tabs.unflag(e["tab"]["browser"], e["tab"]["id"], e["tab"].get("url"))
     with contextlib.suppress(OSError):
         remember("errands", {"errand": {k: v for k, v in e.items() if k not in ("_closed", "_closed_at")},
-                             "closed": "done" if tell else "dropped"})
+                             "closed": how or ("done" if tell else "dropped")})
     pane = e["agent"].get("pane")
     if tell and pane:
         try:

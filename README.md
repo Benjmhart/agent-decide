@@ -110,7 +110,9 @@ your clipboard (wl-copy, xclip, xsel, pbcopy or clip; else the terminal's own cl
 errand files are plain JSON.
 
 **After another.** `errands add --after ID` (again for more): hidden until errand ID is off the list, so a step never
-reaches the person before the steps it needs. `errands list` names these on a "waiting" line.
+reaches the person before the steps it needs. `errands list` names these on a "waiting" line. When you send that earlier
+errand back (stale or unclear), the ones after it show at once, marked "unmet prerequisite", and its agent's message
+names them, to rewrite or drop as well.
 
 On the screen, each errand offers: **done** (with a note for the agent), **skip**, **stale** (ask the agent whether it
 still matters), **unclear** (ask the agent to rewrite it, with what is missing; stale and unclear take it off your list until the
