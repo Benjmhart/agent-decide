@@ -834,6 +834,14 @@ if d.curses:
     d.decide_pending, d.decide_send, d.GRILL_WAIT = old
     assert [k for k, _ in sent[0]] == ["yes", "typed", "yes", "yes"] and sent[0][1][1] == "a, b", sent
     assert d.answer_text(G[1], sent[0])[:2] == ["Q1: yes (your recommendation: pick 1)", "Q2: a, b"]
+    # grill rounds come after the quick cards; `decide grill` shows only them
+    for only, want in ((None, ["A", "G"]), ("grill", ["G"])):
+        sent, old = [], (d.decide_pending, d.decide_send, d.GRILL_WAIT)
+        d.decide_pending, d.GRILL_WAIT = (lambda ms, asked: [c for c in (G, card("A")) if c[1]["id"] not in [x[0] for x in sent]]), 0.3
+        d.decide_send = lambda a, c, answers, ms: sent.append((c["id"], answers)) or "sent"
+        d.decide_ui(Slow(["enter", "Y", "Y"] if only else ["enter", "enter", "Y"]), {"": ("h", None)}, only=only)
+        d.decide_pending, d.decide_send, d.GRILL_WAIT = old
+        assert [x[0] for x in sent] == want, (only, sent)
 
 # decide-broker: a bench is the socket it came in on; it asks, files errands and collects answers, nothing else
 os.environ["XDG_RUNTIME_DIR"] = tempfile.mkdtemp()

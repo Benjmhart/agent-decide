@@ -4,6 +4,7 @@
   decide              the screen: each question in turn, Claude Code question-tool style; o jumps to the agent's chat
   decide ask          an agent: its question for you, JSON on stdin (decide schema shows the format)
   decide again        the screen over your earlier answers, newest first: answer one again (p in the screen does too)
+  decide grill        the screen with grill rounds only (plain `decide` shows them after the quick decisions)
   decide schema       the JSON format
   decide done         an agent: its question was settled another way (you answered in the chat): remove it
   decide hooks [remove]   Claude Code's AskUserQuestion hooks in ~/.claude/settings.json (its questions show up too)
@@ -258,7 +259,8 @@ DECIDE_SCHEMA = """{"task": {"id": "story 0.15", "title": "macOS support"},
 A grill round (rounds of questions, each with your recommendation): give each question "recommend" (your
 recommended answer, worded so "yes" accepts it) in place of "options"; the question itself carries its own context
 (what it is about, the choices a/b/c, 80+ characters), so one round can cover unrelated topics. They answer yes, in
-their own words ("a, with mini bosses b"), or Y: yes to all the rest. Number the headers (Q1, Q2...).
+their own words ("a, with mini bosses b"), or Y: yes to all the rest. Number the headers (Q1, Q2...); the task's title
+names the topic and the round ("Rocketpunch M2 controls, round 2 of ~3"). Rounds show after quick decisions.
 Required: task.id and task.title; context of 2-4 full sentences (the user answers from the card alone, without your
 chat; with several questions, it covers each one: no row, ticket or term they must already know);
 each question with 2+ options, each option a description of its tradeoff; exactly one option recommended, or
@@ -815,7 +817,11 @@ FOLLOWUP_WAIT = 8   # s decide stays open after the last answer, for the agent's
 GRILL_WAIT = 180   # s it stays open after a grill round's answers, for the agent's next round
 
 
-def decide_ui(scr, ms, back=0):
+def is_grill(d):
+    return bool(d) and any(q.get("recommend") for q in d.get("questions") or [])
+
+
+def decide_ui(scr, ms, back=0, only=None):
     """Each agent's file in turn, each question in it in turn: the recommended option first (★, Enter takes it), the
     others, Type an answer, Open the pane, Skip. Space ticks in a multi-select. q quits. Returns the log.
     Polling and sending run in the background, so the screen never stalls: it redraws every second. An agent that asked in prose is prompted to restate it and shows on a waiting line,
@@ -859,7 +865,9 @@ def decide_ui(scr, ms, back=0):
                         note = (f"asked in prose and didn't restate it for decide in {RESTATE_WAIT} s; "
                                 "its chat has the question")
                     cards.append((a, d, note))
-                S["cards"], S["restating"], S["polls"] = cards, restating, S["polls"] + 1
+                # grill rounds after the quick cards (a long round must not bury a one-tap decision); `decide grill`: only them
+                cards = sorted((c for c in cards if only != "grill" or is_grill(c[1])), key=lambda c: is_grill(c[1]))
+                S["cards"], S["restating"], S["polls"] = cards, ({} if only == "grill" else restating), S["polls"] + 1
             for _ in range(6):
                 if not S["run"]:
                     return
@@ -1101,7 +1109,7 @@ def decide_ui(scr, ms, back=0):
                     items += [("yes", f"✔ Yes: {q['recommend']}"), ("type", "✎ Answer in your own words"),
                               ("long", "✎ Answer in your editor")]
                     if left > 1:
-                        items.append(("yesall", f"✔ Yes to all {left} recommendations left on this card (Y)"))
+                        items.append(("yesall", f"✔ Yes to all {left} recommendations left in “{t.get('title') or 'this card'}” (Y)"))
                 if q.get("answer"):   # an open question: the answer is typed (long: in their editor)
                     items.append(("type", "✎ Write the answer (your editor opens)" if q["answer"] == "long" else "✎ Type the answer"))
                 if multi:
@@ -1192,10 +1200,10 @@ def decide_ui(scr, ms, back=0):
             time.sleep(0.2)
 
 
-def decide(back=0):
+def decide(back=0, only=None):
     if not curses:
         sys.exit("decide needs curses (Windows: py -m pip install windows-curses)")
-    log = curses.wrapper(decide_ui, machines(), back)
+    log = curses.wrapper(decide_ui, machines(), back, only)
     print("\n".join(log) if log else "decide: no questions waiting")
 
 
@@ -1265,6 +1273,8 @@ def main(args):
         decide()
     elif cmd == "again":
         decide(back=1)
+    elif cmd == "grill":
+        decide(only="grill")
     else:
         sys.exit(__doc__)
 

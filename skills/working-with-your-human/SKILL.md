@@ -45,7 +45,7 @@ the choices a/b/c), so one round may cover unrelated topics:
 
 ```
 decide ask <<'EOF'
-{"task": {"id": "M2 grill", "title": "Rocketpunch M2 controls, round 2"},
+{"task": {"id": "M2 grill", "title": "Rocketpunch M2 controls, round 2 of ~3"},
  "context": "Round 2 of the M2 controls grill. Round 1 settled the pilot, the feel and the camera (briefs/rocketpunch-m2-controls-grill-2026-12-17.md).",
  "questions": [
   {"header": "Q1 energy", "question": "Energy gauge: (a) one gauge for dash, wall-run and specials, (b) a gauge for specials only, movement free, (c) none.", "recommend": "b, movement free"},
@@ -59,7 +59,8 @@ quote them verbatim where your project keeps its record. Write what is settled i
 (`briefs/<topic>-grill-<date>.md`: Settled per round, Open), then ask the next round the same way; decide waits 3
 minutes for it, so they answer round after round on one screen. Facts are yours to find (a subagent), never a question.
 The last round asks them to confirm the brief; act on it only after they do. To keep even the answers out of a busy
-thread (an orchestrator), hand the grill to an agent of its own in its own pane, with the brief's path.
+thread (an orchestrator), hand a grill that will run past ~2 rounds to an agent of its own in its own pane, with
+the brief's path. The task's title names the topic and the round: it is what they see before `Y` (yes to all).
 
 ## Something only they can do at a machine: `errands add`
 
