@@ -644,6 +644,8 @@ def main(a):
         return check(a[1] if len(a) > 1 else None)
     if cmd == "open-link" and len(a) == 2:   # another machine's decide or errands, the human being here
         x = json.loads(a[1])
+        if not (isinstance(x.get("owner"), dict) and {"pane", "machine", "repo"} <= x["owner"].keys()):
+            sys.exit('tabs open-link: "owner" must be {"pane", "machine", "repo", ...} (as `tabs` records an agent)')
         return print(open_link(x["link"], x["owner"], x["task"], on=""))
     if cmd == "sweep" and len(a) == 1 and days.isdigit():
         return sweep(dry, int(days))
