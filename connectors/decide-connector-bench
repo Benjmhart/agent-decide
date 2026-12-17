@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""decide-connector-bench: decide and errands reach sandboxed agents (benches, served by decide-broker) through this.
+
+Its agents are the benches' open questions ("bench:NAME:q-ID"), and an answer is queued for the bench to collect
+over its socket (`wait`): nothing is ever typed into a bench's terminal. The interface: decide-connector-herdr.
+"""
+import glob, json, os, re, sys
+
+STATE = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+ID = re.compile(r"bench:([a-z0-9][a-z0-9-]{0,31}):([qe]-[0-9a-f]{4,8})$")
+
+
+def agents():
+    out = []
+    for f in glob.glob(os.path.join(STATE, "decide", "bench_*.json")):
+        try:
+            a = json.load(open(f, encoding="utf-8"))["agent"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if a.get("via") == "bench" and ID.match(a.get("pane") or ""):
+            out.append({"id": a["pane"], "name": a["repo"], "agent": "bench", "state": "unknown", "seq": 0})
+    for f in glob.glob(os.path.join(STATE, "bench", "*", "q-*.json")):   # answered, not collected yet
+        name, oid = f.split(os.sep)[-2], os.path.basename(f)[:-5]
+        out.append({"id": f"bench:{name}:{oid}", "name": f"bench:{name} (sandboxed, untrusted)", "agent": "bench",
+                    "state": "working", "seq": 1})
+    return out
+
+
+def queue(pane, text):
+    m = ID.match(pane) or sys.exit(f"decide-connector-bench: {pane}: no bench question or errand")
+    f = os.path.join(STATE, "bench", m[1], m[2] + ".json")
+    os.makedirs(os.path.dirname(f), exist_ok=True)
+    try:
+        got = json.load(open(f, encoding="utf-8"))
+    except (OSError, ValueError):
+        got = []
+    with open(f + ".tmp", "w", encoding="utf-8") as fh:
+        json.dump(got + [text], fh, ensure_ascii=False)
+    os.replace(f + ".tmp", f)
+
+
+def main(a):
+    cmd = a[0] if a else ""
+    if cmd == "agents":
+        print(json.dumps(agents()))
+    elif cmd == "machines":
+        print("[]")
+    elif cmd == "prompt" and len(a) == 3:
+        queue(a[1], a[2])
+    elif cmd == "jump":
+        print("a sandboxed bench has no chat to open: answer it here")
+    else:   # whoami (a bench is known by its socket, never from here), keys, text: no
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

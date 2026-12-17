@@ -88,13 +88,21 @@ def machines():
 
 
 def whoami():
-    """(connector, agent id) of the agent this process runs in, or (None, None)."""
-    for c in connectors():
+    """(connector, agent id) of the agent this process runs in, or (None, None). The pane comes from this process's
+    ancestry (ident.py) where it shows one; a connector's answer (its environment) only where it doesn't. A claimed
+    pane that isn't the one this runs in is refused (exit)."""
+    import ident
+    me = ident.whoami()
+    for c in [me["via"]] if me else connectors():
         try:
-            return c, connect("", {}, c, "whoami", timeout=5).strip()
+            said = connect("", {}, c, "whoami", timeout=5).strip()
         except (RuntimeError, OSError, subprocess.TimeoutExpired):
-            pass
-    return None, None
+            continue
+        if me and said != me["pane"]:
+            sys.exit(f"refused: this runs in {me['via']} pane {me['pane']} ({me['repo']}), not {said}: an agent speaks "
+                     "only as itself")
+        return c, said
+    return (me["via"], me["pane"]) if me else (None, None)
 
 
 def submit(machine, pane, text, via="herdr", ms=None):

@@ -230,6 +230,25 @@ you from desk to laptop without being told; answers are kept 20 s. The `l` key u
 X only: Wayland, Windows and phones read as can't tell. Anything that resets the X idle timer on its own (a video
 player keeping the screen awake, e.g. mpv without `--stop-screensaver=no`) makes that machine look always in use.
 
+## Sandboxed agents: decide-broker
+
+An agent in a sandbox (a container, a VM, bwrap) can ask you and file errands through `decide-broker` without being
+able to run anything outside it or speak as another agent. List the benches in `~/.config/decide/benches` (one name
+per line) and run `decide-broker` as a user service. Each bench gets its own socket,
+`$XDG_RUNTIME_DIR/bench/NAME/decide.sock`. Give each sandbox only its own socket (a bind mount, or a forwarded socket
+into a VM). The broker knows the bench by the socket a request came in on, never by anything the request says.
+
+A bench speaks one JSON object per line: `ask` (a question, with options or typed), `errand_add`, `done`, `list` and
+`wait` (its answers; `decide-broker`'s help has the protocol). Its cards read "bench:NAME (sandboxed, untrusted)" and
+show plain text. Requests are refused over 16 KiB, with unknown keys, with a URL or a path, at more than 10 a minute,
+or with more than 5 open per bench. An errand's script is only named, shown as `bench NAME run SCRIPT` for you to
+run. Your answers wait for the bench to collect them: nothing is typed into its terminal.
+
+**Agents outside a sandbox** are checked too. `decide`, `errands` and `tabs` take the asking agent's pane from the
+process's ancestry (`ident.py`), not from `HERDR_PANE_ID` or `TMUX_PANE`, and refuse a pane that claims to be
+another. Every such agent runs as your user, so this is provenance and a guardrail: it stops a mistake or a plain
+claim, not a process set on faking it.
+
 ## How the pieces fit: the agent-decide plugin
 
 The three tools are one workflow for an agent that needs its human: a **decision** goes to `decide ask` (and is
@@ -289,6 +308,7 @@ git clone https://github.com/Benjmhart/agent-decide && ln -s "$PWD/agent-decide/
 ln -s "$PWD/agent-decide/errands.py" ~/.local/bin/errands
 ln -s "$PWD/agent-decide/tabs.py" ~/.local/bin/tabs
 ln -s "$PWD/agent-decide/at_desk.py" ~/.local/bin/at-desk
+ln -s "$PWD/agent-decide/decide_broker.py" ~/.local/bin/decide-broker   # only for sandboxed agents (benches)
 ln -s "$PWD"/agent-decide/connectors/decide-connector-* ~/.local/bin/   # or only the ones you use
 decide hooks      # optional: AskUserQuestion questions too (Claude Code sessions pick it up when they restart)
 ```
@@ -301,6 +321,8 @@ needs systemd or cron. Agents are reached through a connector:
   herdr-queues' ❓).
 - **tmux**: questions, answers, errands and their prompts to agents, `o` on this machine. No agent state (a question
   shows until answered), no prose-question nudge, machines only from `~/.config/decide/machines`.
+- **bench**: sandboxed agents served by `decide-broker` (above): their questions and errands, answers queued for
+  them to collect; no chat to open.
 - tabs needs a Chromium browser with a debug port; at-desk needs X and `xprintidle`; neither needs a connector.
 
 Agents need `decide` on their PATH (and `errands`, `tabs`, `at-desk` if you use them; an agent that finds one

@@ -6,10 +6,15 @@ os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp()
 HERE = os.path.dirname(os.path.abspath(__file__))
 os.environ["PATH"] = os.path.join(HERE, "connectors") + os.pathsep + os.environ["PATH"]   # the connectors shipped here
 os.environ.pop("TMUX_PANE", None); os.environ.pop("HERDR_PANE_ID", None)
-import decide as d
+import decide as d, shutil
+# a pane of our own: a copy of sh named herdr, so a command it runs is a herdr pane process to ident.py (its pane is
+# the HERDR_PANE_ID it is given), whether or not the tests run in a real pane
+PANE = os.path.join(tempfile.mkdtemp(), "herdr")
+shutil.copy("/bin/sh", PANE)
+PANE = [PANE, "-c", '"$@"; e=$?; exit $e', "sh"]
 
 # the registry: connectors found on PATH, herdr first; machines from the machines file, this machine left out
-assert d.connectors()[:2] == ["herdr", "tmux"], d.connectors()
+assert d.connectors()[:3] == ["herdr", "bench", "tmux"], d.connectors()
 os.makedirs(os.path.join(os.environ["XDG_CONFIG_HOME"], "decide"))
 open(os.path.join(os.environ["XDG_CONFIG_HOME"], "decide", "machines"), "w").write(
     f"# name ssh-target\nlaptop me@laptop.lan  # the laptop\n{d.HOST} localhost\n\nserver server.lan\n")
@@ -24,7 +29,22 @@ os.environ["PATH"] = FAKE + os.pathsep + os.environ["PATH"]
 ag = d.agents_on("", {"": (d.HOST, None)}, "fake")
 assert ag == [{"pane_id": "a1", "workspace": "proj", "agent": None, "agent_status": "blocked", "state_change_seq": 3,
                "asked_in_prose": False, "via": "fake", "machine": "", "host": d.HOST}], ag
+import ident
+_iw, ident.whoami = ident.whoami, lambda pid=None: None   # as if not run from a pane (the tests may run in one)
 assert d.whoami() == (None, None)   # no HERDR_PANE_ID, no TMUX_PANE
+# a pane found in the ancestry wins; a connector (an environment variable) claiming another pane is refused
+ident.whoami = lambda pid=None: {"kind": "pane", "pane": "p7", "via": "fake", "repo": "r", "machine": d.HOST}
+_cn, d.connect = d.connect, lambda m, ms, via, *a, timeout=15: "a1\n"   # its environment says a1
+try:
+    d.whoami(); raise AssertionError("a claimed pane was taken")
+except SystemExit as x:
+    assert "not a1" in str(x) and "p7" in str(x), x
+d.connect = lambda m, ms, via, *a, timeout=15: "p7\n"
+assert d.whoami() == ("fake", "p7")
+d.connect = _cn
+ident.whoami = lambda pid=None: {"kind": "pane", "pane": "p7", "via": "herdr", "repo": "r", "machine": d.HOST}
+assert d.whoami() == ("herdr", "p7")   # herdr's connector finds no HERDR_PANE_ID: the ancestry stands
+ident.whoami = lambda pid=None: None
 
 good = {"task": {"id": "story 0.15", "title": "macOS support"}, "context": "CI is green except one flaky test on macOS. Holding blocks story 0.16, which needs this merged first.",
         "questions": [{"header": "0.15 AC7", "question": "How should 0.15 close?",
@@ -75,36 +95,44 @@ assert "tradeoff" in d.decide_valid(dict(good, questions=[{"question": "x", "opt
 assert "two" in d.decide_valid(dict(good, questions=[{"question": "x", "options": two[:1]}]))
 
 # decide ask: a pane is needed; a good file lands as <pane>.json with the agent filled in; a bad one exits 1 with why
+# ident.py: the pane comes from the pane process's starting environment, not from what a command below it is given
+_who = "import ident, json; print(json.dumps(ident.whoami()))"
+r = subprocess.run(PANE + ["sh", "-c", f"HERDR_PANE_ID=w0:p0 {sys.executable} -c '{_who}'; true"], capture_output=True,
+                   text=True, env=dict(os.environ, HERDR_PANE_ID="w8:p8"), cwd=HERE)
+assert json.loads(r.stdout)["pane"] == "w8:p8" and json.loads(r.stdout)["via"] == "herdr", r
+r = subprocess.run(PANE + ["sh", "-c", f"HERDR_PANE_ID=w0:p0 {sys.executable} decide.py ask; true"], input=json.dumps(good),
+                   capture_output=True, text=True, env=dict(os.environ, HERDR_PANE_ID="w8:p8"), cwd=HERE)
+assert "refused" in r.stderr and "w8:p8" in r.stderr and not os.path.exists(d.decide_file("w0:p0")), r
 env = dict(os.environ, HERDR_PANE_ID="w2:p1")
-r = subprocess.run([sys.executable, "decide.py", "ask"], input=json.dumps(good), capture_output=True, text=True, env=env)
+r = subprocess.run(PANE + [sys.executable, "decide.py", "ask"], input=json.dumps(good), capture_output=True, text=True, env=env)
 f = os.path.join(os.environ["XDG_STATE_HOME"], "decide", "w2_p1.json")
 w = json.load(open(f))
 assert r.returncode == 0 and w["source"] == "ask" and w["agent"]["pane"] == "w2:p1" and w["agent"]["machine"] == d.HOST and w["id"]
-r = subprocess.run([sys.executable, "decide.py", "ask"], input='{"task": {}}', capture_output=True, text=True, env=env)
+r = subprocess.run(PANE + [sys.executable, "decide.py", "ask"], input='{"task": {}}', capture_output=True, text=True, env=env)
 assert r.returncode == 1 and "task needs" in r.stderr
 env.pop("HERDR_PANE_ID")
-assert subprocess.run([sys.executable, "decide.py", "ask"], input=json.dumps(good), capture_output=True, text=True, env=env).returncode == 1
+assert subprocess.run(PANE + [sys.executable, "decide.py", "ask"], input=json.dumps(good), capture_output=True, text=True, env=env).returncode == 1
 
 # the AskUserQuestion hook: pre writes the selector's questions ((Recommended) read off the label), post removes them
 env["HERDR_PANE_ID"] = "w3:p2"
 ti = {"tool_input": {"questions": [{"header": "Ship", "question": "Ship it?", "multiSelect": False,
                                     "options": [{"label": "Yes (Recommended)", "description": "green"}, {"label": "No"}]}]}}
-subprocess.run([sys.executable, "decide.py", "pre"], input=json.dumps(ti), text=True, env=env, check=True)
+subprocess.run(PANE + [sys.executable, "decide.py", "pre"], input=json.dumps(ti), text=True, env=env, check=True)
 s = json.load(open(os.path.join(os.environ["XDG_STATE_HOME"], "decide", "w3_p2.json")))
 assert s["source"] == "selector" and s["questions"][0]["options"][0] == {"label": "Yes", "description": "green", "recommended": True}
-subprocess.run([sys.executable, "decide.py", "post"], input="{}", text=True, env=env, check=True)
+subprocess.run(PANE + [sys.executable, "decide.py", "post"], input="{}", text=True, env=env, check=True)
 assert not os.path.exists(os.path.join(os.environ["XDG_STATE_HOME"], "decide", "w3_p2.json"))
 # a prompt (UserPromptSubmit) removes a selector's file but keeps a `decide ask` one: a /loop wakeup is a prompt too
 # and would delete the question unseen; `decide done` removes it
 F = os.path.join(os.environ["XDG_STATE_HOME"], "decide", "w3_p2.json")
 UPS = json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": "<<autonomous-loop-dynamic>>"})
-subprocess.run([sys.executable, "decide.py", "pre"], input=json.dumps(ti), text=True, env=env, check=True)
-subprocess.run([sys.executable, "decide.py", "post"], input=UPS, text=True, env=env, check=True)
+subprocess.run(PANE + [sys.executable, "decide.py", "pre"], input=json.dumps(ti), text=True, env=env, check=True)
+subprocess.run(PANE + [sys.executable, "decide.py", "post"], input=UPS, text=True, env=env, check=True)
 assert not os.path.exists(F)
-subprocess.run([sys.executable, "decide.py", "ask"], input=json.dumps(good), capture_output=True, text=True, env=env, check=True)
-subprocess.run([sys.executable, "decide.py", "post"], input=UPS, text=True, env=env, check=True)
+subprocess.run(PANE + [sys.executable, "decide.py", "ask"], input=json.dumps(good), capture_output=True, text=True, env=env, check=True)
+subprocess.run(PANE + [sys.executable, "decide.py", "post"], input=UPS, text=True, env=env, check=True)
 assert json.load(open(F))["source"] == "ask"
-assert "removed" in subprocess.run([sys.executable, "decide.py", "done"], capture_output=True, text=True, env=env).stdout
+assert "removed" in subprocess.run(PANE + [sys.executable, "decide.py", "done"], capture_output=True, text=True, env=env).stdout
 assert not os.path.exists(F)
 
 # answering an open selector: a digit picks; the place after the options is "Type something."; a multi-select's digits
@@ -424,7 +452,7 @@ try:
     assert "== work" in out and "== other (port 1)  unreachable" in out and "service" not in out, out
     assert "  1. Mail" in out and "yours" in out and f" agent on {d.HOST}, touched 0m ago" in out and "tabs front N" in out, out
     assert "claimed 'Mail'" in run("claim", "mail.example") and len(owners()) == 2
-    assert "no tab matches" in subprocess.run([sys.executable, "tabs.py", "claim", "nowhere"], capture_output=True,
+    assert "no tab matches" in subprocess.run(PANE + [sys.executable, "tabs.py", "claim", "nowhere"], capture_output=True,
                                               text=True).stderr
     run("release", "1"); assert len(owners()) == 1 and len(TABS) == 2   # released: forgotten, still open
     # look: 👉 in the list, and an errand at this machine that knows the tab; done on it takes the 👉 away
@@ -511,7 +539,7 @@ try:
     assert run("sweep") == "" and len(TABS) == 3
     # the plugin's PreToolUse hook: once per session, and only to an agent that owns no tab; never blocks
     def hook(sid, pane):
-        r = subprocess.run([sys.executable, "tabs.py", "hook"], input=json.dumps({"session_id": sid}),
+        r = subprocess.run(PANE + [sys.executable, "tabs.py", "hook"], input=json.dumps({"session_id": sid}),
                            capture_output=True, text=True, env=dict(os.environ, HERDR_PANE_ID=pane))
         assert r.returncode == 0, r
         return r.stdout
@@ -776,4 +804,67 @@ if d.curses:
     d.decide_ui(Slow(["enter", "o", "enter", "q"]), {"": ("h", None)})
     d.decide_pending, d.jump, d.decide_send = old
     assert sent == [[("pick", 1), ("pick", 1)]], sent
+
+# decide-broker: a bench is the socket it came in on; it asks, files errands and collects answers, nothing else
+os.environ["XDG_RUNTIME_DIR"] = tempfile.mkdtemp()
+import decide_broker as B, socket, threading
+B.PER_MINUTE = 1000   # the rate limit has its own check below
+srv = {n: B.serve(n) for n in ("alpha", "beta")}
+for x in srv.values():
+    threading.Thread(target=x.serve_forever, daemon=True).start()
+assert oct(os.stat(os.path.join(B.RUN, "alpha")).st_mode & 0o777) == "0o700"
+class Conn:
+    def __init__(s, n):
+        s.s = socket.socket(socket.AF_UNIX); s.s.connect(os.path.join(B.RUN, n, "decide.sock")); s.f = s.s.makefile("rwb")
+    def __call__(s, req):
+        s.f.write((req if isinstance(req, bytes) else json.dumps(req).encode()) + b"\n"); s.f.flush()
+        ln = s.f.readline()
+        return json.loads(ln) if ln else None
+a, b = Conn("alpha"), Conn("beta")
+r = a({"op": "ask", "head": "Ship\x1b[31m it?\u202e", "body": "Tests pass.", "items": ["Ship", "Hold"]})
+assert r["ok"] and r["id"].startswith("q-"), r
+q = json.load(open(os.path.join(B.DECIDE_DIR, f"bench_alpha_{r['id']}.json")))
+assert q["task"]["title"] == "Ship[31m it?" and q["agent"]["repo"] == "bench:alpha (sandboxed, untrusted)" and q["agent"]["via"] == "bench", q
+# beta can't see, withdraw or collect alpha's, and no request can name a sender
+assert b({"op": "list"})["open"] == [] and not b({"op": "done", "id": r["id"]})["ok"]
+for bad in ({"op": "ask", "head": "x", "bench": "alpha"}, {"op": "list", "name": "alpha"}, {"op": "done", "id": r["id"], "from": "alpha"}):
+    assert "got" in b(bad)["error"], bad
+assert [x["id"] for x in a({"op": "list"})["open"]] == [r["id"]]
+# the user answers through decide: queued by the bench connector, never typed anywhere; only alpha collects it
+pane = q["agent"]["pane"]
+assert any(x["pane_id"] == pane and x["via"] == "bench" for x in d.agents_on("", {"": (d.HOST, None)}, "bench"))
+d.submit("", pane, "[decide] The user's answer: Ship", "bench")
+assert b({"op": "wait", "id": r["id"], "timeout": 0}) == {"ok": True, "answers": []}
+assert a({"op": "wait", "id": r["id"], "timeout": 2}) == {"ok": True, "answers": ["[decide] The user's answer: Ship"]}
+# refused: URLs, addresses, paths, a script outside the bench's repo, wrong types, unknown ops, one option
+for bad in ({"op": "ask", "head": "see https://x.test/a"}, {"op": "ask", "head": "go to evil.com"}, {"op": "ask", "head": "ssh 10.0.0.1"},
+            {"op": "ask", "head": "ok", "body": "read ~/.ssh/id_ed25519"}, {"op": "ask", "head": "ok", "items": ["cat /etc/shadow", "no"]},
+            {"op": "ask", "head": "ok", "items": ["one"]}, {"op": "ask", "head": 3}, {"op": "ask", "head": "ok", "multi": "yes"},
+            {"op": "errand_add", "title": "t", "why": "w", "steps": [], "run": "../x.sh"},
+            {"op": "errand_add", "title": "t", "why": "w", "steps": [], "run": "/bin/sh"},
+            {"op": "errand_add", "title": "t", "why": "w", "steps": [], "run": "-rf"},
+            {"op": "wait", "id": r["id"], "timeout": 99999}, {"op": "run", "cmd": "id"}, ["op"]):
+    assert a(bad)["ok"] is False, bad
+assert a(b"not json")["error"] == "not JSON"
+assert a({"op": "ask", "head": "and/or, yes/no, 1/2 of it, main.rs?"})["ok"]   # a slash in words is no path
+# an errand: the script shows only as `bench NAME run SCRIPT`; the user's outcome comes back through wait
+r = a({"op": "errand_add", "title": "Plug in the dock", "why": "the bench tests USB", "steps": ["plug it in"], "run": "bin/check.sh"})
+e_ = json.load(open(os.path.join(B.ERRANDS_DIR, r["id"][2:] + ".json")))
+assert e_["copy"] == ["bench alpha run bin/check.sh"] and "2. Run `bench alpha run bin/check.sh`" in e_["what"], e_
+import errands as E2
+E2.close_one(dict(e_, _m=""), {"": (d.HOST, None)}, "plugged", True, quiet=True)
+assert a({"op": "wait", "id": r["id"], "timeout": 2})["answers"][0].startswith("[errands] The user did errand"), r
+# at most 5 open; over 16 KiB closes the connection
+for _ in range(3):
+    assert a({"op": "ask", "head": "more?"})["ok"]
+assert "at most 5" in a({"op": "ask", "head": "one too many?"})["error"]
+assert "16384" in a(b'{"op": "list", "x": "' + b"x" * 20000 + b'"}')["error"]
+try:
+    assert a({"op": "list"}) is None
+except BrokenPipeError:
+    pass
+# the rate limit: 10 a minute
+B.PER_MINUTE, c = 10, Conn("beta")
+srv["beta"].bench.times.clear()
+assert all(c({"op": "list"})["ok"] for _ in range(10)) and "a minute" in c({"op": "list"})["error"]
 print("ok")
