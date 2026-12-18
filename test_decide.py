@@ -56,6 +56,11 @@ _open = dict(good, questions=good["questions"] + [{"header": "name", "question":
 assert d.decide_valid(_open) is None, d.decide_valid(_open)
 assert '"answer"' in d.decide_valid(dict(good, questions=[{"question": "Why?", "answer": "medium"}]))
 assert '"answer"' in d.decide_valid(dict(good, questions=[dict(good["questions"][0], answer="short")]))
+# "long" (their editor) only for paragraphs: a yes/no or a pick is refused, pointed at options or recommend
+for _q in ("Do the five Rust ports belong in the portfolio?", "Juspay: show it, given you called it not the best highlight?",
+           "Sync.com Senior Desktop Dev. (a) apply with CAD 180K (b) skip"):
+    assert "yes/no" in (d.decide_valid(dict(good, questions=[{"question": _q, "answer": "long"}])) or ""), _q
+assert d.decide_valid(dict(good, questions=[{"question": "Fincharm: what was your role there, for the portfolio page?", "answer": "long"}])) is None
 assert d.answer_text(_open, [("pick", 1), ("typed", "Ember")])[-1] == "name: Ember"
 # a grill question: its own context, a recommendation "yes" accepts, no options
 _g = {"header": "Q1", "question": "Pilot: the red brawler from episode 1, or a new pilot made for this milestone? It sets the moveset.", "recommend": "the red brawler"}

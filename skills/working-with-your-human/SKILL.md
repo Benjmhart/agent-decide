@@ -29,7 +29,9 @@ EOF
 
 **No choices to offer?** (a name, a value, their view, an explanation): `"answer": "short"` (one line on the card) or
 `"long"` (written in their editor) in place of `"options"`, with an optional `"suggestion"`. Ask it there too, not
-only in your chat.
+only in your chat. Most answers are one word: a yes/no or a pick ("(a) apply, (b) skip") is `"options"` with one
+recommended, or `"recommend"` (Enter says yes); `"long"` is only for what needs their paragraphs (a role, a story,
+their view), and decide refuses it for a yes/no.
 
 With several questions, the context explains each one: no row, ticket or term they must already know (a
 short question the context never mentions is refused). Then write the same question out in full in your reply (what happened, the options and their cost, your

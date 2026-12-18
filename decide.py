@@ -399,6 +399,11 @@ def decide_valid(d):
         if "answer" in q:   # an open question: typed, not picked
             if q["answer"] not in ("short", "long") or "options" in q or "recommend" in q:
                 return f'question {i}: "answer" is "short" or "long", and takes the place of "options"'
+            body = re.sub(r"^[^?:]{1,80}:\s*", "", q["question"].strip())   # "Juspay: show it?" asks "show it?"
+            if q["answer"] == "long" and (YESNO.match(body) or CHOICES.search(body)):
+                return (f'question {i} ({q.get("header") or q["question"][:30]}): it is answered yes/no or by a pick, '
+                        'not in paragraphs: "options" (one recommended), or "recommend" (worded so "yes" takes it; Enter '
+                        'says yes, they can still type). "long" is for what only their paragraphs can say')
             continue
         if "recommend" in q:   # a grill question: "yes" takes the recommendation, anything else is typed
             if not str(q["recommend"] or "").strip() or "options" in q or "answer" in q:
@@ -893,6 +898,13 @@ def decide_pending(ms, asked):
         return [x for part in ex.map(lambda m: gather(m, ms, asked), ms) for x in part]
 
 
+# a question answered yes/no ("Do the ports belong in the portfolio?") or by a pick ("(a) apply, (b) skip"): never
+# "long" (their editor) for one word. English heuristics.
+YESNO = re.compile(r"(do|does|did|is|are|was|were|may|can|could|should|shall|will|would|has|have|had|show|keep|ship|"
+                   r"merge|restart|apply|use|add|drop|send|publish)\b", re.I)
+CHOICES = re.compile(r"\(a\)|(^|\s)a\)\s|\boption a\b", re.I)
+
+
 def write_long(scr, q):
     """A long answer, written in $VISUAL/$EDITOR (else nano, else vi) over the paused screen; "" when left empty."""
     import tempfile
@@ -1293,7 +1305,9 @@ def decide_ui(scr, ms, back=0, only=None):
                     if left > 1:
                         items.append(("yesall", f"✔ Yes to all {left} recommendations left in “{t.get('title') or 'this card'}” (Y)"))
                 if q.get("answer"):   # an open question: the answer is typed (long: in their editor)
-                    items.append(("type", "✎ Write the answer (your editor opens)" if q["answer"] == "long" else "✎ Type the answer"))
+                    items.append(("type", "✎ Type the answer (one line: yes, no, a few words)"))
+                    if q["answer"] == "long":
+                        items.append(("long", "✎ Write the answer in your editor"))
                 if multi:
                     items.append(("done", "✔ Done: send the ticked ones"))
                 if not q.get("answer") and not q.get("recommend") and (prev or not (multi and d.get("source") == "selector")):  # a typed answer to an open multi-select needs the pane
@@ -1332,7 +1346,7 @@ def decide_ui(scr, ms, back=0, only=None):
                         i += 1
                     continue
                 if r[0] in ("type", "long"):
-                    text = write_long(scr, q) if q.get("answer") == "long" or r[0] == "long" else prompt(scr, "Your answer: ")
+                    text = write_long(scr, q) if r[0] == "long" else prompt(scr, "Your answer: ")
                     r = ("typed", text) if text else ("skip", None)
                 if r[0] == "browse":   # this card stays in the queue, unanswered; the chosen one comes next
                     cur = None if prev else ident(a, d, note)
