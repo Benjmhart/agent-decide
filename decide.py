@@ -190,7 +190,7 @@ def write_durable(path, text):
     os.replace(path + ".tmp", path)
 
 
-DRAFT = os.path.join(STATE_ROOT, "decide-typing.txt")
+DRAFT = os.path.join(STATE_ROOT, "decide", "typing.txt")   # in decide/: a sandbox allows writes per folder
 
 
 def prompt(scr, label):
@@ -199,6 +199,7 @@ def prompt(scr, label):
     curses.curs_set(1)
     s = ""
     with contextlib.suppress(OSError):
+        os.makedirs(os.path.dirname(DRAFT), exist_ok=True)
         s = open(DRAFT, encoding="utf-8").read()
         if s:
             label = "(recovered from a crash; Esc clears) " + label
@@ -476,21 +477,29 @@ HISTORY_KEEP = 50
 
 
 def remember(name, entry):
-    """Add to a short history in STATE_ROOT/NAME-history.jsonl (decide's answers, errands' closed errands), so the
+    """Add to a short history in STATE_ROOT/NAME/history.jsonl (decide's answers, errands' closed errands), so the
     screens can go back to one. The newest HISTORY_KEEP are kept."""
     entry = dict(entry, at_time=time.time(), at=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
     old = history(name)[-(HISTORY_KEEP - 1):]
-    path = os.path.join(STATE_ROOT, f"{name}-history.jsonl")
+    path = history_file(name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path + ".tmp", "w", encoding="utf-8") as fh:
         fh.writelines(json.dumps(x, ensure_ascii=False) + "\n" for x in old + [entry])
     os.replace(path + ".tmp", path)
+
+
+def history_file(name):
+    """STATE_ROOT/NAME/history.jsonl: inside the folder (decide/, errands/), the one place a sandboxed agent may write."""
+    return os.path.join(STATE_ROOT, name, "history.jsonl")
 
 
 def history(name):
     """That history, oldest first; unreadable lines are left out."""
     out = []
     with contextlib.suppress(OSError):
-        for ln in open(os.path.join(STATE_ROOT, f"{name}-history.jsonl"), encoding="utf-8"):
+        f = history_file(name)
+        old = os.path.join(STATE_ROOT, f"{name}-history.jsonl")   # before 0.37: beside the folder; read until rewritten
+        for ln in open(f if os.path.exists(f) else old, encoding="utf-8"):
             with contextlib.suppress(ValueError):
                 out.append(json.loads(ln))
     return out

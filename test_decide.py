@@ -427,10 +427,10 @@ try:
     assert sent == [("", "w4:p1", "herdr", f"[errands] The user did errand {eid} at laptop: plug in the key -- done at 3pm")], sent
     with contextlib.redirect_stdout(io.StringIO()):
         e.add(["--done-if", "ok", "--why", "t", "--at", "laptop", "x"])
-    eid = [f for f in os.listdir(e.DIR)][0][:-5]
+    eid = [f for f in [f for f in os.listdir(e.DIR) if f.endswith(".json")]][0][:-5]
     with contextlib.redirect_stdout(io.StringIO()):
         e.close(eid, "", False)
-    assert not os.listdir(e.DIR) and len(sent) == 1
+    assert not [f for f in os.listdir(e.DIR) if f.endswith(".json")] and len(sent) == 1
     # the list explains itself: numbered, what it unblocks, who asked, and how to close one ; errands go walks this machine's: d done (with a note), x drop, s skip
     with contextlib.redirect_stdout(io.StringIO()):
         e.add(["--done-if", "ok", "--why", "t", "--at", d.HOST, "--why", "unblocks 0.4", "touch", "the", "key"]); e.add(["--done-if", "ok", "--why", "t", "--at", d.HOST, "unplug", "it"])
@@ -452,7 +452,7 @@ try:
     es = [dict(x, _m="") for x in e.gather()[1] if x["id"]]
     r1 = e.close_one(es[0], ms_, "all good", True, quiet=True); r2 = e.close_one(es[1], ms_, "", False, quiet=True)
     assert r1.startswith("done ") and "told the " in r1 and r2.startswith("dropped "), (r1, r2)
-    assert not os.listdir(e.DIR) and sent[-1][3].endswith("-- all good") and len(sent) == 2, sent
+    assert not [f for f in os.listdir(e.DIR) if f.endswith(".json")] and sent[-1][3].endswith("-- all good") and len(sent) == 2, sent
     # --from: an errand that becomes relevant at a date ahead:
     # hidden from the list and the screen until then, named on a "later" line; done/drop still find it
     with contextlib.redirect_stdout(io.StringIO()):
@@ -464,10 +464,10 @@ try:
     for x in [x for x in e.gather()[1] if x["id"]]:
         with contextlib.redirect_stdout(io.StringIO()):
             e.close(x["id"], "", False)
-    assert not os.listdir(e.DIR)
+    assert not [f for f in os.listdir(e.DIR) if f.endswith(".json")]
     with contextlib.redirect_stdout(io.StringIO()), contextlib.suppress(SystemExit):
         e.add(["--done-if", "ok", "--why", "t", "--at", d.HOST, "--from", "next tuesday", "x"])
-    assert not os.listdir(e.DIR), "an unreadable --from files nothing"
+    assert not [f for f in os.listdir(e.DIR) if f.endswith(".json")], "an unreadable --from files nothing"
     # p goes back: closed errands are
     # kept in a history; reopen files one again as it was, and one marked done tells its agent
     hist = e.history("errands")
@@ -548,14 +548,14 @@ try:
     # look: 👉 in the list, and an errand at this machine that knows the tab; done on it takes the 👉 away
     assert "👉 flagged" in run("look", new[:6], "sign in, then tell me", "--why", "story 1 needs the token")
     out = run("list"); assert "  2. 👉 " in out and "👉 sign in, then tell me" in out, out
-    ej = [json.load(open(os.path.join(e.DIR, f))) for f in os.listdir(e.DIR)]
+    ej = [json.load(open(os.path.join(e.DIR, f))) for f in [f for f in os.listdir(e.DIR) if f.endswith(".json")]]
     assert len(ej) == 1 and ej[0]["at"] == d.HOST and ej[0]["why"] == "story 1 needs the token", ej
     assert ej[0]["tab"]["browser"] == "work" and ej[0]["tab"]["id"] == new and "Look at the tab 'https://example.com/a?b=1&c=2' in work" in ej[0]["what"]
     with contextlib.redirect_stdout(io.StringIO()) as o_:
         e.show()
     assert "Tab: 'https://example.com/a?b=1&c=2' in work" in o_.getvalue(), o_.getvalue()
     e.close_one(dict(ej[0], _m=""), {"": (d.HOST, None)}, "", True, quiet=True)
-    assert owners()[0]["look"] is None and not os.listdir(e.DIR)
+    assert owners()[0]["look"] is None and not [f for f in os.listdir(e.DIR) if f.endswith(".json")]
     # a browser restart: new ids, the owned tab follows its URL; front finds it either way
     for x in TABS: x["id"] = os.urandom(16).hex().upper()
     run("list"); assert owners()[0]["id"] == TABS[1]["id"]
@@ -579,7 +579,7 @@ try:
     assert run("sweep").startswith("closed ") and [x["title"] for x in TABS] == ["Mail"]
     TABS[0]["title"] = "Mail (3)"; assert run("sweep", "--days", "0") == "" and len(TABS) == 1
     run("open", "https://example.com/y"); run("look", "2", "here", "--why", "t")
-    assert "closed" in run("close", "2") and len(TABS) == 1 and owners() == [] and not os.listdir(e.DIR)
+    assert "closed" in run("close", "2") and len(TABS) == 1 and owners() == [] and not [f for f in os.listdir(e.DIR) if f.endswith(".json")]
 
     # sentinels: a third field names the tab that marks the profile; without it nothing is touched
     def refused(*a):
@@ -670,7 +670,7 @@ e.machines = _ms
 assert "Link: https://a.test/ in work" in o.getvalue() and "Link: https://b.test/" in o.getvalue(), o.getvalue()
 with contextlib.suppress(SystemExit), contextlib.redirect_stdout(io.StringIO()):
     e.add(["--done-if", "ok", "--why", "t", "--at", d.HOST, "--browser", "work", "x"])
-assert len(os.listdir(e.DIR)) == 1, "a --browser before any --link files nothing"
+assert len([f for f in os.listdir(e.DIR) if f.endswith(".json")]) == 1, "a --browser before any --link files nothing"
 os.remove(os.path.join(e.DIR, j["id"] + ".json")); os.environ.pop("HERDR_PANE_ID")
 import shutil, socket, threading, time, http.server
 CHROME = os.environ.get("CHROME") or shutil.which("chromium") or shutil.which("google-chrome-stable") or shutil.which("google-chrome")
@@ -992,7 +992,7 @@ assert "at most 5" in a({"op": "ask", "head": "one too many?"})["error"]
 assert "16384" in a(b'{"op": "list", "x": "' + b"x" * 20000 + b'"}')["error"]
 try:
     assert a({"op": "list"}) is None
-except BrokenPipeError:
+except (BrokenPipeError, ConnectionResetError):   # the broker closes first: either error
     pass
 # the rate limit: 10 a minute
 B.PER_MINUTE, c = 10, Conn("beta")
