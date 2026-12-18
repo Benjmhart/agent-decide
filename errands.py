@@ -8,7 +8,7 @@ decide is for your decisions, errands for your hands).
   errands again [--here]      the screen from the errand you closed last (p in the screen goes back too): reopen one
                               done or dropped by mistake
   errands list [--here]       the list as text, grouped by machine (what `errands` prints to a pipe or an agent)
-  errands add --at HOST --done-if TEXT --why TEXT [--task ID] [--from WHEN] [--after ID]... [--copy TEXT]... [--again] [--no-page] [--only-human WHY] [--link URL [--browser NAME] [--point "TEXT|LABEL"]... [--js CODE|@FILE]]... WHAT
+  errands add --at HOST --done-if TEXT --why TEXT [--task ID] [--from WHEN] [--by WHEN] [--after ID]... [--copy TEXT]... [--again] [--no-page] [--only-human WHY] [--link URL [--browser NAME] [--point "TEXT|LABEL"]... [--js CODE|@FILE]]... WHAT
                               an agent: you must do WHAT at HOST (or said you will when you are there). First check
                               the machine's logs and state yourself: file only what a person must do or judge.
                               WHAT is the smallest piece only a person can do (a sign-in, a token, a key to touch,
@@ -30,6 +30,9 @@ decide is for your decisions, errands for your hands).
                               placeholder, name or "css:SELECTOR"): the form filled for them; leave submitting to them.
                               --link again for another page (each --browser/--point/--js belongs to the --link before it).
                               --from 2026-12-09 or "2026-12-09 09:00": hidden until then, when it becomes relevant
+                              --by 2026-12-20 or "2026-12-20 18:00": a deadline: the list shows "due in Nd" and puts
+                              the soonest first; once it passes, its agent is prompted once (by `decide expire`'s
+                              timer) to set a later one (`errands edit ID --by`), drop it, or tell the user
                               --after ID (again for more): hidden until errand ID is off the list (done, dropped or
                               sent back), so the person never meets a step before the ones it needs
                               --copy TEXT (again for more): text they paste (a command, an address, a value): the
@@ -46,7 +49,7 @@ yet (the script writes its .log when it runs); its OPS_FROM=<machine>:<pane> lin
 to, as an errand's filer. ERRANDS_STRICT=0 turns add's refusals into warnings. Standard library; shares decide.py's
 machine list and prompt.
 """
-import contextlib, glob, json, os, re, shlex, shutil, subprocess, sys, textwrap, time
+import contextlib, datetime, glob, json, os, re, shlex, shutil, subprocess, sys, textwrap, time
 from decide import write_durable, relayed, relay_bundle, relay_op, browse, remember, history, HOST, STATE_ROOT, from_time, later, when, machines, submit, git_repo, whoami, jump, key, prompt, curses
 
 DIR = os.path.join(STATE_ROOT, "errands")
@@ -170,9 +173,51 @@ def who(e):
     return f"the {a.get('repo')} agent on {a.get('machine')}"
 
 
+def due(e):
+    """An errand's deadline ("by") as a timestamp, or None."""
+    with contextlib.suppress(TypeError, ValueError):
+        return datetime.datetime.strptime(e.get("by"), "%Y-%m-%dT%H:%M:%S%z").timestamp()
+    return None
+
+
+def due_text(e):
+    """'due in 2d (2026-12-20 09:00)', 'overdue 3h (...)', '' without a deadline."""
+    t = due(e)
+    if t is None:
+        return ""
+    s = t - time.time()
+    n = abs(s)
+    span = f"{int(n // 86400)}d" if n >= 86400 else f"{int(n // 3600)}h" if n >= 3600 else f"{int(n // 60)}m"
+    return f"{'due in ' + span if s >= 0 else '⚠ overdue ' + span} ({time.strftime('%Y-%m-%d %H:%M', time.localtime(t))})"
+
+
 def order(items):
-    """This machine first, then by machine; within one, each agent's errands together, oldest first."""
-    return sorted(items, key=lambda e: (e["at"] != HOST, e["at"], who(e), e.get("added", "")))
+    """This machine first, then by machine; within one, the soonest deadline first, then each agent's errands
+    together, oldest first."""
+    return sorted(items, key=lambda e: (e["at"] != HOST, e["at"], due(e) is None, due(e) or 0, who(e), e.get("added", "")))
+
+
+def overdue(now=None):
+    """`decide expire` runs this too (every minute): each errand filed here whose deadline has passed prompts the agent
+    that filed it, once per deadline ("by_told"), to file it again later, drop it, or tell the user. Messages."""
+    out = []
+    for f in sorted(glob.glob(os.path.join(DIR, "*.json"))):
+        with contextlib.suppress(OSError, ValueError, KeyError):
+            e = json.load(open(f, encoding="utf-8"))
+            t, a = due(e), e["agent"]
+            if t is None or t > (now or time.time()) or e.get("by_told") == e["by"] or not a.get("pane"):
+                continue
+            try:
+                submit("", a["pane"], via=a.get("via") or "herdr", text=(
+                    f"[errands] Errand {e['id']} at {e['at']} is past its deadline ({e['by']}), not done: {e['what']}\n"
+                    f"Still needed? A later deadline: `errands edit {e['id']} --by WHEN`; no longer needed: `errands drop "
+                    f"{e['id']}`; or, if it can't wait, tell the user in your reply what slips."))
+            except (RuntimeError, OSError, subprocess.SubprocessError) as x:
+                out.append(f"errand {e['id']}: overdue, agent not reached ({x}); tried again next run")
+                continue
+            write_durable(f, json.dumps(dict(e, by_told=e["by"]), ensure_ascii=False, indent=1))
+            out.append(f"errand {e['id']}: overdue, told {who(e)}")
+    return out
 
 
 def card(e, n, width):
@@ -185,6 +230,8 @@ def card(e, n, width):
         out += textwrap.wrap(e["done_if"], width, initial_indent=pad + "Done if: ", subsequent_indent=pad + "         ")
     if e.get("why"):
         out += textwrap.wrap(e["why"], width, initial_indent=pad + "Why: ", subsequent_indent=pad + "     ")
+    if due_text(e):
+        out.append(pad + "By: " + due_text(e))
     for g in e.get("_gone") or []:
         out.append(pad + f"⚠ {g} no longer exists: likely stale")
     if e.get("tab"):
@@ -630,6 +677,7 @@ def edit(args):
 def add(args, old=None):
     at, why, what, task, frm, ls = None, "", [], None, None, []   # ls: [url, browser, points] per --link
     done_if, again, no_page, only, after, copy = None, False, False, None, [], []
+    by = None
     if old:   # edit: the old errand's fields unless given again
         at, why, done_if, task, only = old["at"], old.get("why", ""), old.get("done_if"), old.get("task"), old.get("only_human")
         after, copy, again, no_page = list(old.get("after", [])), list(old.get("copy", [])), True, True
@@ -646,6 +694,7 @@ def add(args, old=None):
         elif a == "--why" and args: why = args.pop(0)
         elif a == "--task" and args: task = args.pop(0)
         elif a == "--from" and args: frm = args.pop(0)
+        elif a == "--by" and args: by = args.pop(0)
         elif a == "--after" and args: after.append(args.pop(0))
         elif a == "--copy" and args: copy.append(args.pop(0))
         elif a == "--link" and args: ls.append([args.pop(0), None, [], None])
@@ -705,6 +754,11 @@ def add(args, old=None):
         extra["after"] = after
     if copy:
         extra["copy"] = copy
+    if by:   # Ben 2026-12-17: errands get deadlines too
+        extra["by"] = from_time(by) or sys.exit(f'errands add: --by {by}: an ISO date or date and time ("2026-12-20" or '
+                                                 '"2026-12-20 18:00")')
+        if due(extra) <= time.time():
+            sys.exit(f"errands add: --by {by} has passed: a deadline still ahead")
     if frm:
         extra["from"] = from_time(frm) or sys.exit(f'errands add: --from {frm}: an ISO date or date and time '
                                                     '("2026-12-09" or "2026-12-09 09:00")')

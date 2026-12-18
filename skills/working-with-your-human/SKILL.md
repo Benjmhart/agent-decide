@@ -39,8 +39,9 @@ recommendation) and end your turn. They may answer in either place: their answer
 if they answer in your chat, run `decide done` to withdraw the card.
 
 **Don't stall on it: a default with a deadline.** When the question is reversible and you have a plan, add
-`"default": {"at": "2026-12-18 09:00", "category": "code", "undo": "revert the merge commit"}` and carry on now with
-your recommendation; say so in your reply ("I go with (a) at 09:00 tomorrow unless you answer"). Unanswered by then,
+`"default": {"at": "2026-12-21 09:00", "category": "code", "undo": "revert the merge commit"}` and carry on now with
+your recommendation; say so in your reply ("I go with (a) on Monday 09:00 unless you answer"). "at" is 3 days away at
+the soonest (decide refuses sooner): they may be away that long. Unanswered by then,
 decide takes it, logs it, and prompts you `[decide] No answer by ...: your default is taken`. If they answer otherwise
 (before, or later through `decide again`), undo as you said. Every question needs your recommendation (a
 `"suggestion"` for an open one). Never for money, publishing, security or taste: those wait for them (the category is
@@ -154,6 +155,10 @@ their screen puts it on their clipboard. Never a secret: errand files are plain 
 **Needs an earlier errand?** `errands add --after ID` (the earlier one's id; again for more): it stays hidden until
 that errand is off their list, so they never meet a step whose prerequisite they haven't done. File the whole
 sequence at once.
+
+**A deadline?** `errands add --by 2026-12-20` (or `"2026-12-20 18:00"`): their list shows "due in Nd" and puts the
+soonest first. Unfinished when it passes, you are prompted once: set a later one (`errands edit <id> --by WHEN`), drop
+it, or tell them in your reply what slips.
 
 **Change one you filed?** `errands edit <id> [add's options] [WHAT]` (a better `--why`, `--done-if`, `--link`...): same
 id, same place in their list; what you give replaces, the rest stays. Never drop and add again: it leaves a gap.

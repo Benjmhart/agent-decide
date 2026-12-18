@@ -162,8 +162,10 @@ assert mine == d.install_hooks(json.loads(json.dumps(mine)))
 assert sum(len(m["hooks"]) for ev in mine["hooks"].values() for m in ev) == 6
 assert d.install_hooks(mine, remove=True) == {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "other"}]}]}}
 # a default with a deadline: only on a reversible question, with every recommendation and a way back
-_df = {"at": "2026-12-18 09:00", "category": "code", "undo": "revert the merge commit"}
+_df = {"at": "2099-12-18 09:00", "category": "code", "undo": "revert the merge commit"}
 assert d.decide_valid(dict(good, default=_df)) is None
+_soon = time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() + 2 * 86400))
+assert "3 days from now" in d.decide_valid(dict(good, default=dict(_df, at=_soon)))   # Ben: never less than 3 days
 for bad, why in ((dict(_df, category="money"), "money"), (dict(_df, category="publishing the post"), "no default"),
                  (dict(_df, category=""), "category"), (dict(_df, undo="no"), "undo"), (dict(_df, at="soon"), "at")):
     assert why in d.decide_valid(dict(good, default=bad)), (bad, d.decide_valid(dict(good, default=bad)))
@@ -373,6 +375,24 @@ try:
         assert json.load(open(os.path.join(e.DIR, x["id"] + ".json")))["why"] == "a better why"
     finally:
         e.whoami = _w
+    # --by: a deadline on the card, soonest first; past it, its agent is told once (again after a new --by)
+    with contextlib.redirect_stdout(io.StringIO()):
+        e.edit([x["id"], "--by", "2099-01-02 18:00"])
+    y = json.load(open(os.path.join(e.DIR, x["id"] + ".json")))
+    assert "By: due in " in e.card(y, 1, 200) and "has passed" in _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "--by", "2020-01-01", "x"])
+    assert e.order([dict(y, by=None), y])[0] is y
+    _esub, e.submit = e.submit, lambda m, p, text, via="herdr", ms=None: _told.append((p, text))
+    _told = []
+    _late = d.datetime.datetime(2099, 1, 3).timestamp()
+    try:
+        assert e.overdue(now=_late - 86400) == [] and not _told
+        assert "overdue, told" in e.overdue(now=_late)[0] and f"errands edit {x['id']} --by" in _told[0][1]
+        assert e.overdue(now=_late) == [] and len(_told) == 1   # once per deadline
+        with contextlib.redirect_stdout(io.StringIO()):
+            e.edit([x["id"], "--by", "2099-01-02 20:00"])
+        assert len(e.overdue(now=_late)) == 1 and len(_told) == 2
+    finally:
+        e.submit = _esub
     os.remove(os.path.join(e.DIR, x["id"] + ".json"))
     _bin = tempfile.mkdtemp(); _clip = os.path.join(_bin, "clip.txt")
     open(os.path.join(_bin, "wl-copy"), "w").write(f"#!/bin/sh\ncat > {_clip}\n"); os.chmod(os.path.join(_bin, "wl-copy"), 0o755)

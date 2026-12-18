@@ -6,7 +6,7 @@
   decide again        the screen over your earlier answers, newest first: answer one again (p in the screen does too)
   decide grill        the screen with grill rounds only (plain `decide` shows them after the quick decisions)
   decide stop         Claude's Stop hook: a reply asking the user something, with no question filed, is held for `decide ask`
-  decide expire       take the defaults whose time has come (`decide expire install`: a timer, every minute)
+  decide expire       take the defaults whose time has come, and tell agents of their errands past deadline (`decide expire install`: a timer, every minute)
   decide schema       the JSON format
   decide done         an agent: its question was settled another way (you answered in the chat): remove it
   decide hooks [remove]   Claude Code's AskUserQuestion hooks in ~/.claude/settings.json (its questions show up too)
@@ -285,7 +285,7 @@ recommended answer, worded so "yes" accepts it) in place of "options"; the quest
 (what it is about, the choices a/b/c, 80+ characters), so one round can cover unrelated topics. They answer yes, in
 their own words ("a, with mini bosses b"), or Y: yes to all the rest. Number the headers (Q1, Q2...); the task's title
 names the topic and the round ("Rocketpunch M2 controls, round 2 of ~3"). Rounds show after quick decisions.
-A default with a deadline (optional): "default": {"at": "2026-12-18 09:00", "category": "code", "undo": "revert the
+A default with a deadline (optional, 3+ days away): "default": {"at": "2026-12-21 09:00", "category": "code", "undo": "revert the
 commit"}: unanswered by then, your recommendation is taken, logged, and you are prompted; you carry on with it from now.
 Every question needs your recommendation; no default for money, publishing, security or taste (category checked).
 Required: task.id and task.title; context of 2-4 full sentences (the user answers from the card alone, without your
@@ -311,12 +311,19 @@ NO_DEFAULT = re.compile(r"money|pay|spend|cost|price|buy|purchas|publi|post|rele
                         r"password|permission|access|taste|design|style|brand|tone", re.I)
 
 
+DEFAULT_MIN_DAYS = 3
+
+
 def default_valid(d):
     df = d["default"]
     if not isinstance(df, dict):
         return '"default" is {"at": ..., "category": ..., "undo": ...}'
     if not from_time(df.get("at")):
         return '"default": "at" is when the default is taken, an ISO date and time ("2026-12-18 09:00")'
+    soonest = time.time() + DEFAULT_MIN_DAYS * 86400   # Ben 2026-12-17: a card's deadline is never less than 3 days
+    if datetime.datetime.strptime(from_time(df["at"]), "%Y-%m-%dT%H:%M:%S%z").timestamp() < soonest:
+        return (f'"default": "at" is {DEFAULT_MIN_DAYS} days from now at the soonest (the user may be away that '
+                f'long): {time.strftime("%Y-%m-%d %H:%M", time.localtime(soonest))} or later')
     cat = str(df.get("category") or "").strip()
     if not cat:
         return ('"default": "category" names what kind of question this is (code, docs, scope, order, tooling...); '
@@ -1479,7 +1486,8 @@ def main(args):
     elif cmd == "expire" and args[1:2] == ["install"]:
         timer_install("expire", ["expire"], "take the defaults whose time has come")
     elif cmd == "expire":
-        for ln in decide_expire():
+        import errands   # errand deadlines: the same timer
+        for ln in decide_expire() + errands.overdue():
             print(ln)
     else:
         sys.exit(__doc__)
