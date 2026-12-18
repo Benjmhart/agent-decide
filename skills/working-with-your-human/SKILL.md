@@ -36,6 +36,18 @@ short question the context never mentions is refused). Then write the same quest
 recommendation) and end your turn. They may answer in either place: their answer from `decide` arrives as a prompt;
 if they answer in your chat, run `decide done` to withdraw the card.
 
+**Don't stall on it: a default with a deadline.** When the question is reversible and you have a plan, add
+`"default": {"at": "2026-12-18 09:00", "category": "code", "undo": "revert the merge commit"}` and carry on now with
+your recommendation; say so in your reply ("I go with (a) at 09:00 tomorrow unless you answer"). Unanswered by then,
+decide takes it, logs it, and prompts you `[decide] No answer by ...: your default is taken`. If they answer otherwise
+(before, or later through `decide again`), undo as you said. Every question needs your recommendation (a
+`"suggestion"` for an open one). Never for money, publishing, security or taste: those wait for them (the category is
+checked).
+
+**Never only in your chat.** A turn that ends asking them something with no card filed is held (decide's Stop hook)
+until you file it with `decide ask`, or say in one line that it was no question. Work you park while waiting on them
+stays visible the same way: a decide card or an errand, never only your scrollback.
+
 ## A grill (rounds of questions): `decide ask`, round by round, off your chat
 
 When you must settle a whole plan with them (the grilling skill: rounds of numbered questions, each with your

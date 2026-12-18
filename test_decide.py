@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """python3 test_decide.py: the question file's checks, the keys an open AskUserQuestion gets, the hooks installer."""
-import json, os, subprocess, sys, tempfile, time
+import json, os, subprocess, sys, tempfile, time, types
 os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp()
 os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp()
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -154,8 +154,50 @@ assert d.answer_text({"questions": [dict(q1, header="H"), qm]}, [("pick", 2), ("
 # the hooks installer: added once, others kept, removed cleanly
 mine = d.install_hooks({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "other"}]}]}})
 assert mine == d.install_hooks(json.loads(json.dumps(mine)))
-assert sum(len(m["hooks"]) for ev in mine["hooks"].values() for m in ev) == 5
+assert sum(len(m["hooks"]) for ev in mine["hooks"].values() for m in ev) == 6
 assert d.install_hooks(mine, remove=True) == {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "other"}]}]}}
+# a default with a deadline: only on a reversible question, with every recommendation and a way back
+_df = {"at": "2026-12-18 09:00", "category": "code", "undo": "revert the merge commit"}
+assert d.decide_valid(dict(good, default=_df)) is None
+for bad, why in ((dict(_df, category="money"), "money"), (dict(_df, category="publishing the post"), "no default"),
+                 (dict(_df, category=""), "category"), (dict(_df, undo="no"), "undo"), (dict(_df, at="soon"), "at")):
+    assert why in d.decide_valid(dict(good, default=bad)), (bad, d.decide_valid(dict(good, default=bad)))
+_nr = dict(good, questions=[{"question": "x", "options": [dict(o, recommended=False) for o in good["questions"][0]["options"]],
+                             "no_recommendation": "taste"}], default=_df)
+assert "no recommendation" in d.decide_valid(_nr)
+assert "no recommendation" in d.decide_valid(dict(_open, default=_df))   # the open question has no suggestion
+_od = dict(_open, questions=[_open["questions"][0], dict(_open["questions"][1], suggestion="Ember")], default=_df)
+assert d.decide_valid(_od) is None and d.default_answers(_od) == [("pick", 1), ("typed", "Ember")]
+# expiry: a due default is taken: the agent prompted, the history keeps it (decide again can change it), the file goes
+_sub, d.submit = d.submit, lambda m, p, text, via="herdr", ms=None: _told.append((p, text))
+_told = []
+d.decide_write(dict(_od, default=dict(_df, at=d.from_time("2026-12-18 09:00"))), "w9:p9", "ask", "fake")
+assert d.decide_expire(now=d.datetime.datetime(2026, 12, 18, 8, 0).timestamp()) == [] and not _told
+_out = d.decide_expire(now=d.datetime.datetime(2026, 12, 18, 10, 0).timestamp())
+d.submit = _sub
+assert len(_out) == 1 and "default taken" in _out[0] and _told[0][0] == "w9:p9" and "revert the merge" in _told[0][1], (_out, _told)
+assert not os.path.exists(d.decide_file("w9:p9")) and d.history("decide")[-1]["default"] is True
+# the Stop hook: a reply that asks, with no question filed here, is held once for `decide ask`
+_who, d.whoami = d.whoami, lambda: ("fake", "w9:p8")
+ask_ev = lambda **k: json.dumps(dict({"last_assistant_message": "Done.\n\nShould I merge it now?"}, **k))
+assert json.loads(d.decide_stop(ask_ev()))["decision"] == "block"
+assert d.decide_stop(ask_ev(stop_hook_active=True)) is None
+assert d.decide_stop(json.dumps({"last_assistant_message": "Merged and pushed. If CI fails, tell me."})) is None
+d.decide_write(good, "w9:p8", "ask", "fake")
+assert d.decide_stop(ask_ev()) is None   # already filed
+os.remove(d.decide_file("w9:p8"))
+_tp = os.path.join(tempfile.mkdtemp(), "t.jsonl")
+open(_tp, "w").write(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "Pick a or b?"}]}}) + "\n")
+assert d.decide_stop(json.dumps({"transcript_path": _tp})) is not None
+d.whoami = _who
+# the timer: written and enabled once; an unchanged unit is left alone (bootstrap runs it every pass)
+_runs, _r, _w = [], d.subprocess.run, d.shutil.which
+d.subprocess.run = lambda cmd, **k: _runs.append(cmd[2]) or types.SimpleNamespace(returncode=0 if len(_runs) > 3 else 3)
+d.shutil.which = lambda x: "/bin/" + x
+d.timer_install("expire", ["expire"], "test")
+d.timer_install("expire", ["expire"], "test")
+d.subprocess.run, d.shutil.which = _r, _w
+assert _runs == ["daemon-reload", "is-active", "enable", "is-active"], _runs
 # history: newest HISTORY_KEEP kept; a changed answer goes as a prompt naming the old one, and is kept too
 for k in range(d.HISTORY_KEEP + 5):
     d.remember("t", {"n": k})

@@ -55,6 +55,14 @@ verbatim, all in one prompt; decide then waits 3 minutes for its next round, so 
 screen, and the agent's chat holds one line per round. Grill rounds come after the quick decisions, so a long
 round never buries a one-tap answer; `decide grill` shows only them, for when you sit down to do one.
 
+**A default with a deadline**: a reversible question can carry `"default": {"at", "category", "undo"}`: the agent
+works on its recommendation meanwhile, and unanswered by then, `decide expire` (`decide expire install`: a timer,
+every minute) takes it: logged in the history (`decide again` can still change it) and the agent prompted. The card
+says so (⏱). Refused for money, publishing, security and taste questions.
+
+**No question only in a chat**: `decide hooks` also installs a Stop hook (`decide stop`): a turn that ends asking you
+something, with no question filed, is held until the agent files it with `decide ask` (or says it was none).
+
 ## Answers
 
 An open AskUserQuestion is answered with the keys you would press in it. Any other question gets your answer as a

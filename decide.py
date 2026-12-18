@@ -5,6 +5,8 @@
   decide ask          an agent: its question for you, JSON on stdin (decide schema shows the format)
   decide again        the screen over your earlier answers, newest first: answer one again (p in the screen does too)
   decide grill        the screen with grill rounds only (plain `decide` shows them after the quick decisions)
+  decide stop         Claude's Stop hook: a reply asking the user something, with no question filed, is held for `decide ask`
+  decide expire       take the defaults whose time has come (`decide expire install`: a timer, every minute)
   decide schema       the JSON format
   decide done         an agent: its question was settled another way (you answered in the chat): remove it
   decide hooks [remove]   Claude Code's AskUserQuestion hooks in ~/.claude/settings.json (its questions show up too)
@@ -261,6 +263,9 @@ recommended answer, worded so "yes" accepts it) in place of "options"; the quest
 (what it is about, the choices a/b/c, 80+ characters), so one round can cover unrelated topics. They answer yes, in
 their own words ("a, with mini bosses b"), or Y: yes to all the rest. Number the headers (Q1, Q2...); the task's title
 names the topic and the round ("Rocketpunch M2 controls, round 2 of ~3"). Rounds show after quick decisions.
+A default with a deadline (optional): "default": {"at": "2026-12-18 09:00", "category": "code", "undo": "revert the
+commit"}: unanswered by then, your recommendation is taken, logged, and you are prompted; you carry on with it from now.
+Every question needs your recommendation; no default for money, publishing, security or taste (category checked).
 Required: task.id and task.title; context of 2-4 full sentences (the user answers from the card alone, without your
 chat; with several questions, it covers each one: no row, ticket or term they must already know);
 each question with 2+ options, each option a description of its tradeoff; exactly one option recommended, or
@@ -276,6 +281,80 @@ your reply: they may answer in your chat (then run `decide done`).
 
 def decide_file(pane):
     return os.path.join(DECIDE_DIR, pane.replace(":", "_") + ".json")
+
+
+# A default with a deadline (Ben 2026-12-17): unanswered by "at", the agent's own recommendation is taken, logged, and
+# the agent told; meanwhile it works on that assumption. Never for what can't be taken back or is the user's alone.
+NO_DEFAULT = re.compile(r"money|pay|spend|cost|price|buy|purchas|publi|post|release|send|secur|secret|credential|"
+                        r"password|permission|access|taste|design|style|brand|tone", re.I)
+
+
+def default_valid(d):
+    df = d["default"]
+    if not isinstance(df, dict):
+        return '"default" is {"at": ..., "category": ..., "undo": ...}'
+    if not from_time(df.get("at")):
+        return '"default": "at" is when the default is taken, an ISO date and time ("2026-12-18 09:00")'
+    cat = str(df.get("category") or "").strip()
+    if not cat:
+        return ('"default": "category" names what kind of question this is (code, docs, scope, order, tooling...); '
+                'it is checked: money, publishing, security and taste questions take no default')
+    if NO_DEFAULT.search(cat):
+        return (f'"default": no default for a {cat} question (money, publishing, security and taste are the user\'s '
+                'alone): ask without "default" and wait for the answer')
+    if len(str(df.get("undo") or "").strip()) < 15:
+        return '"default": "undo" says how you reverse what you do on the default if the user answers otherwise'
+    for i, q in enumerate(d["questions"], 1):
+        if not (q.get("recommend") or q.get("suggestion") or any(o.get("recommended") for o in q.get("options") or [])):
+            return (f'"default": question {i} has no recommendation (a recommended option, "recommend", or a '
+                    '"suggestion" for an open question): the default is your own stated plan, nothing else')
+    return None
+
+
+def default_answers(d):
+    """The answers the default gives: each question's recommendation."""
+    out = []
+    for q in d["questions"]:
+        if q.get("recommend"):
+            out.append(("yes", None))
+        elif q.get("answer"):
+            out.append(("typed", q["suggestion"]))
+        else:
+            n = next(n for n, o in enumerate(q["options"], 1) if o.get("recommended"))
+            out.append(("ticks", {n}) if q.get("multiSelect") else ("pick", n))
+    return out
+
+
+def decide_expire(now=None):
+    """`decide expire` (a timer, every minute): each question here whose default's time has passed takes its default:
+    the agent is prompted with it, it is logged in decide's history (so `decide again` can still change it), and the
+    question is removed. Messages."""
+    out = []
+    for f in sorted(glob.glob(os.path.join(DECIDE_DIR, "*.json"))):
+        try:
+            d = json.load(open(f, encoding="utf-8"))
+            at = datetime.datetime.strptime(d["default"]["at"], "%Y-%m-%dT%H:%M:%S%z")
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if at.timestamp() > (now or time.time()):
+            continue
+        ag, t = d.get("agent") or {}, d.get("task") or {}
+        a = {"machine": "", "pane_id": ag.get("pane"), "workspace": ag.get("repo") or "?", "host": HOST,
+             "via": ag.get("via") or "herdr"}
+        said = answer_text(d, default_answers(d))
+        try:
+            submit("", a["pane_id"], via=a["via"], text=(
+                f"[decide] No answer by {d['default']['at']}: your default is taken ({t.get('id')}):\n" + "\n".join(said)
+                + "\nCarry on with it. It is logged; if the user answers otherwise later, it reaches you as a change: "
+                f"undo then as you said ({d['default']['undo']})."))
+        except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+            out.append(f"{a['workspace']} ({a['pane_id']}): default due, agent not reached ({e}); tried again next run")
+            continue
+        with contextlib.suppress(OSError):
+            os.remove(f)
+            remember("decide", {"agent": a, "card": d, "said": said, "default": True})
+        out.append(f"{a['workspace']} ({a['pane_id']}): default taken: " + "; ".join(said))
+    return out
 
 
 def decide_valid(d):
@@ -326,6 +405,10 @@ def decide_valid(d):
                     'mentions: say there what it is and why it needs the user, or write the question as full sentences')
         if not isinstance(q.get("multiSelect", False), bool):
             return f'question {i}: "multiSelect" is true or false'
+    if "default" in d:
+        why = default_valid(d)
+        if why:
+            return why
     if "from" in d and not from_time(d["from"]):
         return '"from" is an ISO date or date and time ("2026-12-09" or "2026-12-09 09:00"), when the user should first see it'
     if "link" in d:
@@ -422,6 +505,8 @@ def decide_ask(text):
         sys.exit(f"decide ask: {why}\n\n{DECIDE_SCHEMA}")
     if "from" in d:
         d["from"] = from_time(d["from"])
+    if "default" in d:
+        d["default"]["at"] = from_time(d["default"]["at"])
     decide_write(d, pane, "ask", via)
     if any(q.get("recommend") for q in d["questions"]) and not later(d):
         return ("decide ask: grill round written. Keep it out of your chat: say in one line that the round is in decide "
@@ -429,6 +514,11 @@ def decide_ask(text):
                 "(\"yes\" names your recommendation). Write what is settled into your brief file, then ask the next round "
                 "the same way (decide waits 3 minutes for it), until nothing is open; the last round asks them to confirm "
                 "the brief. If they answer in your chat instead, run `decide done`.")
+    if d.get("default"):
+        return (f"decide ask: written, with your default at {d['default']['at']}. Write the question out in full in your "
+                "reply (and that you go with your recommendation unless they answer by then), then carry on now on "
+                "your recommendation: it is your stated plan. At that time decide prompts you that the default was "
+                "taken. If they answer otherwise first, their answer arrives as a prompt: undo as you said.")
     if later(d):
         return (f"decide ask: written; the user sees it from {d['from']} (hidden until then). Say so in your reply, "
                 "with the question in full, and end your turn. Their answer arrives as a prompt; `decide done` withdraws it.")
@@ -472,6 +562,58 @@ def decide_hook(when):
             os.remove(decide_file(pane))
         except OSError:
             pass
+
+
+# The Stop hook (Ben 2026-12-17, agent momentum): a turn that ends asking the user something in its chat only is
+# held until the agent files it with `decide ask`, so no question drowns under later output in the chat. The check is
+# herdr-queues' ❓ (asks_text there): the last paragraph asks with "?" or a request, and is no offer for later.
+ASK = re.compile(r"\b(?:tell me|let me know|reply with|send me|your call)\b|(?:^|[.!:]\s+|\n\s*(?:[-*]|\d+\.)?\s*)"
+                 r"(?:(?:then|now|please|so),?\s+)*(?:reply|run|confirm|choose|pick|approve|paste|answer|decide|type)\b", re.I)
+CODE = re.compile(r"^(?:```|    |\t)")
+OFFER = re.compile(r"\s*(?:[-*]|\d+\.)?\s*(?:\*\*)?(?:if|when|whenever|once|as soon as)\b", re.I)
+QUOTED = re.compile(r'"[^"\n]*"|“[^”\n]*”|`[^`\n]*`')
+
+
+def asks_text(text):
+    paras = [p for p in re.split(r"\n\s*\n", text.strip()) if p.strip()]
+    while len(paras) > 1 and CODE.match(paras[-1]):
+        paras.pop()
+    last = QUOTED.sub("", paras[-1] if paras else "")
+    last = " ".join(x for x in re.split(r"(?<=[.!?])\s+|\n+", last) if "?" in x or not OFFER.match(x))
+    return "?" in last or bool(ASK.search(last))
+
+
+def last_reply(ev):
+    """The text of this turn's last reply: the hook's own field, else the transcript's last assistant text."""
+    if ev.get("last_assistant_message"):
+        return ev["last_assistant_message"]
+    with contextlib.suppress(OSError, TypeError):
+        with open(ev["transcript_path"], "rb") as fh:
+            fh.seek(max(0, os.path.getsize(ev["transcript_path"]) - 524288))
+            lines = fh.read().splitlines()
+        for ln in reversed(lines):
+            with contextlib.suppress(ValueError):
+                e = json.loads(ln)
+                text = [c.get("text", "") for c in (e.get("message") or {}).get("content") or []
+                        if isinstance(c, dict) and c.get("type") == "text"] if e.get("type") == "assistant" else []
+                if text:
+                    return text[-1]
+    return ""
+
+
+def decide_stop(stdin):
+    """`decide stop`, Claude's Stop hook: the block (JSON to print) when the reply asks the user something and this
+    pane has no question file; else None. Once per turn (stop_hook_active): the agent may say it has no question."""
+    try:
+        ev = json.loads(stdin)
+    except ValueError:
+        return None
+    if ev.get("stop_hook_active") or not asks_text(last_reply(ev)):
+        return None
+    via, pane = whoami()
+    if not pane or os.path.exists(decide_file(pane)):
+        return None
+    return json.dumps({"decision": "block", "reason": DECIDE_ASK})
 
 
 # The relay: a machine kept outbound-only (nothing can ssh to it) shows its errands and questions on another. The
@@ -609,23 +751,37 @@ def relay(targets):
         print(f"{t}: snapshot " + ("pushed" if r.returncode == 0 else f"not pushed ({r.stderr.strip()[:120]})"))
 
 
-def relay_install(targets):
-    """A systemd user timer: `decide relay TARGET...` every minute. Without systemctl, the crontab line that does it."""
-    cmd = shlex.join([sys.executable, os.path.abspath(__file__), "relay", *targets])
+def timer_install(name, args, what):
+    """A systemd user timer: `decide ARGS...` every minute, as decide-NAME. Without systemctl, the crontab line."""
+    cmd = shlex.join([sys.executable, os.path.abspath(__file__), *args])
     if not shutil.which("systemctl"):
-        print(f"no systemd here: add this line with `crontab -e` to relay every minute:\n* * * * * {cmd} >/dev/null 2>&1")
+        print(f"no systemd here: add this line with `crontab -e` to {what} every minute:\n* * * * * {cmd} >/dev/null 2>&1")
         return
     d = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "systemd", "user")
     os.makedirs(d, exist_ok=True)
-    with open(os.path.join(d, "decide-relay.service"), "w", encoding="utf-8") as fh:
-        fh.write("[Unit]\nDescription=decide relay: this machine's questions and errands to " + " ".join(targets) +
-                 "\n\n[Service]\nType=oneshot\nExecStart=" + cmd + "\n")
-    with open(os.path.join(d, "decide-relay.timer"), "w", encoding="utf-8") as fh:
-        fh.write("[Unit]\nDescription=decide relay every minute\n\n[Timer]\nOnBootSec=1min\nOnUnitActiveSec=1min\n\n"
-                 "[Install]\nWantedBy=timers.target\n")
-    subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
-    subprocess.run(["systemctl", "--user", "enable", "--now", "decide-relay.timer"], check=True)
-    print(f"decide-relay.timer on: every minute to {' '.join(targets)} (journalctl --user -u decide-relay)")
+    changed = False   # run on every setup pass: an unchanged unit is left alone (no reload, no restart)
+    for f, text in ((f"decide-{name}.service", f"[Unit]\nDescription=decide {name}: {what}\n\n[Service]\nType=oneshot\n"
+                     "ExecStart=" + cmd + "\n"),
+                    (f"decide-{name}.timer", f"[Unit]\nDescription=decide {name} every minute\n\n[Timer]\nOnBootSec=1min\n"
+                     "OnUnitActiveSec=1min\n\n[Install]\nWantedBy=timers.target\n")):
+        path = os.path.join(d, f)
+        with contextlib.suppress(OSError):
+            if open(path, encoding="utf-8").read() == text:
+                continue
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        changed = True
+    if changed:
+        subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
+    on = subprocess.run(["systemctl", "--user", "is-active", "--quiet", f"decide-{name}.timer"]).returncode == 0
+    if changed or not on:
+        subprocess.run(["systemctl", "--user", "enable", "--now", f"decide-{name}.timer"], check=True)
+    print(f"decide-{name}.timer {'on' if changed or not on else 'already on, unchanged'}: every minute, {what} "
+          f"(journalctl --user -u decide-{name})")
+
+
+def relay_install(targets):
+    timer_install("relay", ["relay", *targets], "this machine's questions and errands to " + " ".join(targets))
 
 
 READ_FILES = ("import glob, json, os; d = os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'), 'decide'); "
@@ -1087,11 +1243,15 @@ def decide_ui(scr, ms, back=0, only=None):
             head = [((f"[{t.get('id')}] {t.get('title')}  ·  " if t.get("id") else "") + who +
                      (f"  ·  asked {when(d.get('asked_at'))}" if when(d.get("asked_at")) else ""), curses.A_BOLD)]
             if prev:
-                head.append((f"↺ Answered {when(prev.get('at')) or 'earlier'}: " + "; ".join(prev["said"])
+                head.append((f"↺ {'Default taken' if prev.get('default') else 'Answered'} {when(prev.get('at')) or 'earlier'}: " + "; ".join(prev["said"])
                              + ". A new answer goes to the agent as a change (s: forward, p: further back).", curses.A_BOLD))
             if a.get("stalled"):
                 head.append((f"⚠ Its agent is stalled: {a['stalled']}. Your answer waits in its prompt until it is back"
                              + ("" if d.get("link") else "; so does staging") + ".", curses.A_BOLD))
+            if d.get("default") and not prev:
+                head.append((f"⏱ Unanswered by {when(d['default']['at']) or d['default']['at']}, the agent takes its "
+                             "recommendation (★); it already works on it. Undo if you answer otherwise: "
+                             + d["default"]["undo"], curses.A_BOLD))
             if d.get("context"):
                 head.append((d["context"], 0))
             qs = d["questions"]
@@ -1210,12 +1370,13 @@ def decide(back=0, only=None):
 
 # The hook commands run `decide` from PATH (installed by your setup): a checkout's path changes on every upgrade. "post" starts Python only when this pane has a question file.
 HOOK = {"pre": 'command -v decide >/dev/null && decide pre; true',
-        "post": '[ -n "$(ls "${XDG_STATE_HOME:-$HOME/.local/state}/decide/" 2>/dev/null)" ] && decide post; true'}
+        "post": '[ -n "$(ls "${XDG_STATE_HOME:-$HOME/.local/state}/decide/" 2>/dev/null)" ] && decide post; true',
+        "stop": 'command -v decide >/dev/null && decide stop; true'}
 # 0.1-0.3's herdr-only commands: still decide's own, so `decide hooks` replaces them
 OLD_HOOKS = {'[ -n "$HERDR_PANE_ID" ] && command -v decide >/dev/null && decide pre; true',
              '[ -e "${XDG_STATE_HOME:-$HOME/.local/state}/decide/$(printf %s "$HERDR_PANE_ID" | tr : _).json" ] && decide post; true'}
 HOOK_EVENTS = [("PreToolUse", "AskUserQuestion", "pre"), ("PostToolUse", "AskUserQuestion", "post"),
-               ("PostToolUseFailure", "AskUserQuestion", "post"), ("UserPromptSubmit", None, "post")]
+               ("PostToolUseFailure", "AskUserQuestion", "post"), ("UserPromptSubmit", None, "post"), ("Stop", None, "stop")]
 
 
 def install_hooks(settings, remove=False):
@@ -1275,6 +1436,15 @@ def main(args):
         decide(back=1)
     elif cmd == "grill":
         decide(only="grill")
+    elif cmd == "stop":
+        out = decide_stop(sys.stdin.read())
+        if out:
+            print(out)
+    elif cmd == "expire" and args[1:2] == ["install"]:
+        timer_install("expire", ["expire"], "take the defaults whose time has come")
+    elif cmd == "expire":
+        for ln in decide_expire():
+            print(ln)
     else:
         sys.exit(__doc__)
 
