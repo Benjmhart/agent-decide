@@ -34,6 +34,9 @@ decide is for your decisions, errands for your hands).
                               sent back), so the person never meets a step before the ones it needs
                               --copy TEXT (again for more): text they paste (a command, an address, a value): the
                               screen's c puts it on their clipboard. Never a secret: errand files are plain JSON
+  errands edit ID [add's options] [WHAT]
+                              your errand changed in place (same id and place in the list): what you give replaces
+                              (--copy/--after/--link: all of them), the rest is kept; add's checks run on the result
   errands done ID [NOTE]      done: removes it and tells the agent that filed it (a prompt), NOTE included
   errands drop ID [REASON]    no longer needed: removes it without telling anyone
 
@@ -44,7 +47,7 @@ to, as an errand's filer. ERRANDS_STRICT=0 turns add's refusals into warnings. S
 machine list and prompt.
 """
 import contextlib, glob, json, os, re, shlex, shutil, subprocess, sys, textwrap, time
-from decide import relayed, relay_bundle, relay_op, browse, remember, history, HOST, STATE_ROOT, from_time, later, when, machines, submit, git_repo, whoami, jump, key, prompt, curses
+from decide import write_durable, relayed, relay_bundle, relay_op, browse, remember, history, HOST, STATE_ROOT, from_time, later, when, machines, submit, git_repo, whoami, jump, key, prompt, curses
 
 DIR = os.path.join(STATE_ROOT, "errands")
 WEB = re.compile(r"\b(admin|console|dashboard|web ?app|website|portal|spreadsheet|(?<!-)sheet|settings page|account page|web page)\b", re.I)
@@ -197,6 +200,9 @@ def card(e, n, width):
 
 
 HOWTO = """Work down the list. For each one:
+  errands edit ID [add's options] [WHAT]
+                              your errand changed in place (same id and place in the list): what you give replaces
+                              (--copy/--after/--link: all of them), the rest is kept; add's checks run on the result
   errands done ID [NOTE]   when you have done it: it is removed and the agent that filed it is told (NOTE too)
   errands drop ID          when it no longer matters: removed, nobody is told
   errands                  at a terminal: each one in turn: done, stale, unclear, stage it here or elsewhere (the agent is asked), drop
@@ -571,14 +577,13 @@ def mine_open():
     return sorted(out, key=lambda o: o.get("added", ""))
 
 
-def file_errand(at, what, why="", **extra):
-    """Write an errand file for this agent (tabs adds "tab"); the errand."""
-    e = {"id": os.urandom(2).hex(), "at": at, "what": what, "why": why,
-         "added": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+def file_errand(at, what, why="", eid=None, added=None, **extra):
+    """Write an errand file for this agent (tabs adds "tab"; edit passes its id and time); the errand."""
+    e = {"id": eid or os.urandom(2).hex(), "at": at, "what": what, "why": why,
+         "added": added or time.strftime("%Y-%m-%dT%H:%M:%S%z"),
          "agent": dict(zip(("via", "pane"), whoami()), repo=git_repo(os.getcwd()), machine=HOST), **extra}
     os.makedirs(DIR, exist_ok=True)
-    with open(os.path.join(DIR, e["id"] + ".json"), "w", encoding="utf-8") as fh:
-        json.dump(e, fh, ensure_ascii=False, indent=1)
+    write_durable(os.path.join(DIR, e["id"] + ".json"), json.dumps(e, ensure_ascii=False, indent=1))
     return e
 
 
@@ -607,9 +612,30 @@ def links_of(e):
     return e.get("links") or ([e["link"]] if e.get("link") else [])
 
 
-def add(args):
+def edit(args):
+    """errands edit ID [add's options] [WHAT]: the errand changed in place, same id, same place in the list (no gap
+    for a drop and add again): what is given replaces, the rest is kept; every add check runs on the result."""
+    if not args:
+        sys.exit(__doc__)
+    f = os.path.join(DIR, args[0] + ".json")
+    try:
+        old = json.load(open(f, encoding="utf-8"))
+    except (OSError, ValueError):
+        sys.exit(f"errands edit: no open errand {args[0]} filed here (`errands list` shows the ids)")
+    if old["agent"].get("pane") != whoami()[1]:
+        sys.exit(f"errands edit: errand {args[0]} is {who(old)}'s: only the agent that filed it changes it")
+    add(args[1:], old)
+
+
+def add(args, old=None):
     at, why, what, task, frm, ls = None, "", [], None, None, []   # ls: [url, browser, points] per --link
     done_if, again, no_page, only, after, copy = None, False, False, None, [], []
+    if old:   # edit: the old errand's fields unless given again
+        at, why, done_if, task, only = old["at"], old.get("why", ""), old.get("done_if"), old.get("task"), old.get("only_human")
+        after, copy, again, no_page = list(old.get("after", [])), list(old.get("copy", [])), True, True
+        given = set(args)
+        after = [] if "--after" in given else after
+        copy = [] if "--copy" in given else copy
     while args:
         a = args.pop(0)
         if a == "--at" and args: at = args.pop(0)
@@ -630,6 +656,8 @@ def add(args):
             ls[-1][3] = open(code[1:], encoding="utf-8").read() if code.startswith("@") else code
         elif a in ("--browser", "--point", "--js"): sys.exit(f"errands add: {a} belongs to a --link: put it after one")
         else: what.append(a)
+    if old and not what:
+        what = [old["what"]]
     if not at or not what:
         sys.exit(__doc__)
     what = " ".join(what)
@@ -691,11 +719,16 @@ def add(args):
                        "\"TEXT|LABEL\" after the --link: point-here draws a box and an arrow there) and fill what you may "
                        "(--js, every required field), so the page needs no search. A sign-in page needs neither")
         extra.update({"link": links[0]} if len(links) == 1 else {"links": links})
+    if old:
+        mine = ("id", "at", "what", "why", "added", "agent", "task", "done_if", "only_human", "after", "copy")
+        extra = {**{k: v for k, v in old.items() if k not in mine and not (ls and k in ("link", "links"))}, **extra}
+        e = file_errand(at, what, why, eid=old["id"], added=old["added"], **extra)
+        return print(f"errand {e['id']} changed: at {at}: {e['what']}")
     e = file_errand(at, what, why, **extra)
     earlier = [o for o in mine_open() if o["id"] != e["id"] and o["id"] not in after]
     if earlier:
         print("errands add: NOTE: your other open errands: " + "; ".join(f"{o['id']} \"{o['what'][:50]}\"" for o in earlier)
-              + f". If this one needs any of them done first: `errands drop {e['id']}` and file it again with --after ID",
+              + f". If this one needs any of them done first: `errands edit {e['id']} --after ID`",
               file=sys.stderr)
     print(f"errand {e['id']}: at {at}: {e['what']}" + (f"\nhidden until {e['from']}" if frm else "") + "".join(
           f"\nlink: {u}, opened (and marked) when the user chooses it; after, `tabs use --browser {b or 'NAME'} "
@@ -787,8 +820,7 @@ def reopen(e, ms):
             raise RuntimeError(r.stderr.strip() or f"ssh exit {r.returncode}")
     else:
         os.makedirs(DIR, exist_ok=True)
-        with open(os.path.join(DIR, e["id"] + ".json"), "w", encoding="utf-8") as fh:
-            fh.write(body)
+        write_durable(os.path.join(DIR, e["id"] + ".json"), body)
     pane = e["agent"].get("pane")
     if was == "done" and pane:
         submit(m, pane, via=e["agent"].get("via") or "herdr", ms=ms, text=f"[errands] The user reopened errand {e['id']} at "
@@ -810,6 +842,8 @@ def main(a):
         return go(here, back=1)
     if a[0] == "add":
         return add(a[1:])
+    if a[0] == "edit":
+        return edit(a[1:])
     if a[0] in ("done", "drop") and len(a) >= 2:
         return close(a[1], " ".join(a[2:]), a[0] == "done")
     sys.exit(__doc__)

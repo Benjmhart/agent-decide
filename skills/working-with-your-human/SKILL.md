@@ -153,6 +153,9 @@ their screen puts it on their clipboard. Never a secret: errand files are plain 
 that errand is off their list, so they never meet a step whose prerequisite they haven't done. File the whole
 sequence at once.
 
+**Change one you filed?** `errands edit <id> [add's options] [WHAT]` (a better `--why`, `--done-if`, `--link`...): same
+id, same place in their list; what you give replaces, the rest stays. Never drop and add again: it leaves a gap.
+
 `errands done` on their side prompts you with `[errands] ... did ...`: carry on from there. `errands drop <id>` yours
 when it stops mattering. A decision is never an errand, and an errand is never left to your reply alone.
 

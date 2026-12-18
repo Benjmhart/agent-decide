@@ -180,11 +180,31 @@ def key(scr, paste=False):
     return c
 
 
+def write_durable(path, text):
+    """Write a file so a crash or a power cut leaves the old one or the new one, never half of it: a temporary file,
+    fsync, then rename over."""
+    with open(path + ".tmp", "w", encoding="utf-8") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(path + ".tmp", path)
+
+
+DRAFT = os.path.join(STATE_ROOT, "decide-typing.txt")
+
+
 def prompt(scr, label):
-    """A line typed at the bottom; Esc returns ""."""
+    """A line typed at the bottom; Esc returns "". What is typed is kept in DRAFT as it is typed, so a crash (a pane
+    killed, the screen's own bug) loses none of it: the next prompt starts from it, marked recovered."""
     curses.curs_set(1)
     s = ""
+    with contextlib.suppress(OSError):
+        s = open(DRAFT, encoding="utf-8").read()
+        if s:
+            label = "(recovered from a crash; Esc clears) " + label
     while True:
+        with contextlib.suppress(OSError):
+            write_durable(DRAFT, s) if s else os.remove(DRAFT)
         h, w = scr.getmaxyx()   # each time: the pane may have been resized while typing (it crashed: wmove ERR)
         with contextlib.suppress(curses.error):   # a pane too small to draw in: keep the typing, draw again later
             scr.move(h - 1, 0)
@@ -201,6 +221,8 @@ def prompt(scr, label):
         elif isinstance(c, str) and c not in ("up", "down", "left", "right") and c.isprintable():
             s += c
     curses.curs_set(0)
+    with contextlib.suppress(OSError):
+        os.remove(DRAFT)
     return s.strip()
 
 

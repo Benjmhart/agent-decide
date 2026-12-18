@@ -351,6 +351,23 @@ try:
     assert _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "--copy", "ssh-add -l", "paste", "into", "a", "terminal"]) == ""
     x = next(x for x in e.gather()[1] if x["id"] and "into a terminal" in x["what"])
     assert x["copy"] == ["ssh-add -l"] and "Copy: ssh-add -l" in e.card(x, 1, 200), x
+    # edit: the same errand changed in place, what isn't given kept; another agent's is refused
+    with contextlib.redirect_stdout(io.StringIO()):
+        e.edit([x["id"], "--why", "a better why"])
+    y = json.load(open(os.path.join(e.DIR, x["id"] + ".json")))
+    assert (y["why"], y["what"], y["copy"], y["added"], y["done_if"]) == ("a better why", x["what"], ["ssh-add -l"], x["added"], "ok"), y
+    with contextlib.redirect_stdout(io.StringIO()):
+        e.edit([x["id"], "--copy", "ssh-add -L", "paste", "it", "into", "a", "terminal"])
+    y = json.load(open(os.path.join(e.DIR, x["id"] + ".json")))
+    assert (y["copy"], y["what"], y["why"]) == (["ssh-add -L"], "paste it into a terminal", "a better why"), y
+    _w = e.whoami
+    e.whoami = lambda: ("herdr", "w9:p9")
+    try:
+        with contextlib.suppress(SystemExit):
+            e.edit([x["id"], "--why", "not mine"])
+        assert json.load(open(os.path.join(e.DIR, x["id"] + ".json")))["why"] == "a better why"
+    finally:
+        e.whoami = _w
     os.remove(os.path.join(e.DIR, x["id"] + ".json"))
     _bin = tempfile.mkdtemp(); _clip = os.path.join(_bin, "clip.txt")
     open(os.path.join(_bin, "wl-copy"), "w").write(f"#!/bin/sh\ncat > {_clip}\n"); os.chmod(os.path.join(_bin, "wl-copy"), 0o755)
@@ -825,6 +842,15 @@ if d.curses:
     # a paste is not keys (a pasted error must not mark errands done): dropped as a command, text in a prompt
     assert d.key(Scr(["d", "o", "n", "e", "\n", "x"])) is None and d.key(Scr(["d", None])) == "d"
     assert d.prompt(Scr(["h", None, "a", "b\nc", None, "\n", None]), "> ") == "hab c"
+    # a crash while typing loses nothing: the next prompt starts from the text, Enter sends it, then it is gone
+    class Crash(Scr):
+        def get_wch(s):
+            if not s.keys: raise RuntimeError("the screen died")
+            return Scr.get_wch(s)
+    with contextlib.suppress(RuntimeError):
+        d.prompt(Crash(["a", None, "b", None]), "> ")
+    assert open(d.DRAFT).read() == "ab"
+    assert d.prompt(Scr(["c", None, "\n", None]), "> ") == "abc" and not os.path.exists(d.DRAFT)
     assert d.browse(Scr(["\t"]), "t", ["a"]) is None and d.browse(Scr([]), "t", []) is None
     # o opens the agent's chat and the card comes round again after the others, unanswered
     class Slow(Scr):
