@@ -1401,7 +1401,7 @@ def decide_ui(scr, ms, back=0, only=None):
             if answers:
                 with lock:
                     S["sending"] += 1
-                    S["grill"] = who if any(q.get("recommend") for q in qs) else S["grill"]
+                    S["grill"] = who if any(q.get("recommend") for q in qs) else None   # a quick card after: no round to wait for
                 threading.Thread(target=send, args=(a, d, answers, prev), daemon=True).start()
                 if prev:
                     pos -= 1
