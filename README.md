@@ -51,7 +51,7 @@ decide reads no screen and runs no model. It shows only question files the agent
 **A grill** (rounds of numbered questions, each with the agent's recommendation): each question gives `"recommend"`
 (worded so "yes" accepts it) in place of options, and its own context. On the card Enter says yes, `✎` takes your own
 words ("a, with mini bosses b"), and `Y` says yes to every recommendation left on the card. Your words reach the agent
-verbatim, all in one prompt; decide then waits 3 minutes for its next round, so a whole grill is answered on one
+verbatim, all in one prompt; decide then waits 3 minutes for its next round (not after one the agent marks last), so a whole grill is answered on one
 screen, and the agent's chat holds one line per round. Grill rounds come after the quick decisions, so a long
 round never buries a one-tap answer; `decide grill` shows only them, for when you sit down to do one.
 

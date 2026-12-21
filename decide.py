@@ -286,6 +286,7 @@ recommended answer, worded so "yes" accepts it) in place of "options"; the quest
 (what it is about, the choices a/b/c, 80+ characters), so one round can cover unrelated topics. They answer yes, in
 their own words ("a, with mini bosses b"), or Y: yes to all the rest. Number the headers (Q1, Q2...); the task's title
 names the topic and the round ("Rocketpunch M2 controls, round 2 of ~3"). Rounds show after quick decisions.
+"last": true on the final round (the one confirming the brief): decide closes after it instead of waiting 3 minutes.
 A default with a deadline (optional, 3+ days away): "default": {"at": "2026-12-21 09:00", "category": "code", "undo": "revert the
 commit"}: unanswered by then, your recommendation is taken, logged, and you are prompted; you carry on with it from now.
 Every question needs your recommendation; no default for money, publishing, security or taste (category checked).
@@ -550,12 +551,21 @@ def decide_ask(text):
         d["from"] = from_time(d["from"])
     if "default" in d:
         d["default"]["at"] = from_time(d["default"]["at"])
+    lost = []
+    with contextlib.suppress(OSError, ValueError, AttributeError, TypeError):
+        asked = {q.get("question") for q in d["questions"]}
+        lost = [q.get("question") for q in json.load(open(decide_file(pane), encoding="utf-8")).get("questions", [])
+                if q.get("question") not in asked]
     decide_write(d, pane, "ask", via)
+    if lost:   # one card per pane: what the old one asked and this one doesn't is gone unless the agent asks it again
+        return ("decide ask: written, REPLACING your earlier card, whose questions this one leaves out:\n"
+                + "".join(f"  - {q}\n" for q in lost)
+                + "If they are still open, ask again with them and these on one card.")
     if any(q.get("recommend") for q in d["questions"]) and not later(d):
         return ("decide ask: grill round written. Keep it out of your chat: say in one line that the round is in decide "
                 "(how many questions, on what) and end your turn. Their answers arrive as one prompt, in their own words "
                 "(\"yes\" names your recommendation). Write what is settled into your brief file, then ask the next round "
-                "the same way (decide waits 3 minutes for it), until nothing is open; the last round asks them to confirm "
+                "the same way (decide waits 3 minutes for it), until nothing is open; the last round (\"last\": true) asks them to confirm "
                 "the brief. If they answer in your chat instead, run `decide done`.")
     if d.get("default"):
         return (f"decide ask: written, with your default at {d['default']['at']}. Write the question out in full in your "
@@ -1401,7 +1411,8 @@ def decide_ui(scr, ms, back=0, only=None):
             if answers:
                 with lock:
                     S["sending"] += 1
-                    S["grill"] = who if any(q.get("recommend") for q in qs) else None   # a quick card after: no round to wait for
+                    # a quick card after, or a round marked "last" (Ben 2026-12-20): no round to wait for
+                    S["grill"] = who if any(q.get("recommend") for q in qs) and not d.get("last") else None
                 threading.Thread(target=send, args=(a, d, answers, prev), daemon=True).start()
                 if prev:
                     pos -= 1
@@ -1496,7 +1507,7 @@ def main(args):
         timer_install("expire", ["expire"], "take the defaults whose time has come")
     elif cmd == "expire":
         import errands   # errand deadlines: the same timer
-        for ln in decide_expire() + errands.overdue():
+        for ln in decide_expire() + errands.overdue() + errands.checked():
             print(ln)
     else:
         sys.exit(__doc__)

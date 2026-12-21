@@ -119,6 +119,12 @@ r = subprocess.run(PANE + [sys.executable, "decide.py", "ask"], input=json.dumps
 f = os.path.join(os.environ["XDG_STATE_HOME"], "decide", "w2_p1.json")
 w = json.load(open(f))
 assert r.returncode == 0 and w["source"] == "ask" and w["agent"]["pane"] == "w2:p1" and w["agent"]["machine"] == d.HOST and w["id"]
+# a second card replaces the first: the agent hears which of its questions are gone, and nothing when it asks them again
+_other = dict(good, questions=[dict(good["questions"][0], question="Something else entirely?")])
+r = subprocess.run(PANE + [sys.executable, "decide.py", "ask"], input=json.dumps(_other), capture_output=True, text=True, env=env)
+assert "REPLACING" in r.stdout and good["questions"][0]["question"] in r.stdout, r
+r = subprocess.run(PANE + [sys.executable, "decide.py", "ask"], input=json.dumps(_other), capture_output=True, text=True, env=env)
+assert "REPLACING" not in r.stdout, r
 r = subprocess.run(PANE + [sys.executable, "decide.py", "ask"], input='{"task": {}}', capture_output=True, text=True, env=env)
 assert r.returncode == 1 and "task needs" in r.stderr
 env.pop("HERDR_PANE_ID")
@@ -297,6 +303,17 @@ try:
     assert "--why" in _refused(["--done-if", "ok", "--at", "laptop", "plug", "it"])
     assert "doesn't exist" in _refused(["--done-if", "ok", "--why", "t", "--at", d.HOST, "run", os.path.join(SD, "gone.sh")])
     assert _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "run", os.path.join(SD, "a.sh")]) == ""
+    # fleet 39: a URL is no script path; `ops [@host] NAME` names $OPS/NAME.sh, checked only for this host; "the link" needs one
+    _h, _before = ["--done-if", "ok", "--why", "t", "--at", d.HOST, "--again"], set(os.listdir(e.DIR))
+    assert "doesn't exist" not in _refused(_h + ["--no-page", "subscribe to https://ntfy.sh/alerts on your phone"])
+    assert "doesn't exist" in _refused(_h + ["in a terminal run: ops gone-script-20261210"])
+    assert "doesn't exist" in _refused(_h + [f"in a terminal run: ops @{d.HOST} gone-script-20261210"])
+    assert "doesn't exist" not in _refused(_h + ["in a terminal run: ops @elsewhere gone-script-20261210"])
+    assert "doesn't exist" not in _refused(_h + ["say ops next when ready"])
+    assert "but no link" in _refused(_h + ["open the link and approve"])
+    assert "but no link" not in _refused(_h + ["open the link https://example.com/x and approve"])
+    for _f in set(os.listdir(e.DIR)) - _before:   # the ones that passed were filed: gone again
+        os.remove(os.path.join(e.DIR, _f))
     assert "nearly the same" in _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "run", os.path.join(SD, "a.sh") + "!"])
     assert _refused(["--again", "--done-if", "ok", "--why", "t", "--at", "laptop", "run", os.path.join(SD, "a.sh") + "!"]) == ""
     # unclear errands: elided steps, a web page with no address
@@ -391,9 +408,17 @@ try:
         with contextlib.redirect_stdout(io.StringIO()):
             e.edit([x["id"], "--by", "2099-01-02 20:00"])
         assert len(e.overdue(now=_late)) == 1 and len(_told) == 2
+        # --check: the expire timer closes the errand once its command passes, and tells its agent
+        _flag = os.path.join(tempfile.mkdtemp(), "plugged")
+        with contextlib.redirect_stdout(io.StringIO()):
+            e.edit([x["id"], "--check", f"test -e {_flag}"])
+        assert "Closes itself" in e.card(json.load(open(os.path.join(e.DIR, x["id"] + ".json"))), 1, 200)
+        assert e.checked() == [] and os.path.exists(os.path.join(e.DIR, x["id"] + ".json"))
+        open(_flag, "w").close()
+        assert "check passed" in e.checked()[0] and not os.path.exists(os.path.join(e.DIR, x["id"] + ".json"))
+        assert "check passed" in _told[-1][1]
     finally:
         e.submit = _esub
-    os.remove(os.path.join(e.DIR, x["id"] + ".json"))
     _bin = tempfile.mkdtemp(); _clip = os.path.join(_bin, "clip.txt")
     open(os.path.join(_bin, "wl-copy"), "w").write(f"#!/bin/sh\ncat > {_clip}\n"); os.chmod(os.path.join(_bin, "wl-copy"), 0o755)
     _path = os.environ["PATH"]; os.environ["PATH"] = _bin + os.pathsep + _path
@@ -470,7 +495,7 @@ try:
     assert not [f for f in os.listdir(e.DIR) if f.endswith(".json")], "an unreadable --from files nothing"
     # p goes back: closed errands are
     # kept in a history; reopen files one again as it was, and one marked done tells its agent
-    hist = e.history("errands")
+    hist = e.history("errands")[1:]   # [0]: the errand its --check closed, above
     assert [h["closed"] for h in hist][:2] == ["done", "dropped"] and hist[0]["errand"]["id"] and "_closed" not in hist[0]["errand"], hist
     x = dict(hist[0]["errand"], _closed="done", _closed_at=hist[0]["at"])
     n0 = len(sent)
@@ -927,6 +952,14 @@ if d.curses:
     d.decide_pending, d.decide_send, d.GRILL_WAIT = old
     assert [k for k, _ in sent[0]] == ["yes", "typed", "yes", "yes"] and sent[0][1][1] == "a, b", sent
     assert d.answer_text(G[1], sent[0])[:2] == ["Q1: yes (your recommendation: pick 1)", "Q2: a, b"]
+    # a round marked "last": no wait for a next one (the follow-up wait only)
+    sent, old = [], (d.decide_pending, d.decide_send, d.GRILL_WAIT, d.FOLLOWUP_WAIT)
+    d.decide_pending, d.GRILL_WAIT, d.FOLLOWUP_WAIT = (lambda ms, asked: [(G[0], dict(G[1], last=True), G[2])] if not sent else []), 60, 0.3
+    d.decide_send = lambda a, c, answers, ms: sent.append(answers) or "sent"
+    _t = time.time()
+    d.decide_ui(Slow(["enter", "Y"]), {"": ("h", None)})
+    d.decide_pending, d.decide_send, d.GRILL_WAIT, d.FOLLOWUP_WAIT = old
+    assert sent and time.time() - _t < 20, time.time() - _t
     # grill rounds come after the quick cards; `decide grill` shows only them
     for only, want in ((None, ["A", "G"]), ("grill", ["G"])):
         sent, old = [], (d.decide_pending, d.decide_send, d.GRILL_WAIT)

@@ -73,7 +73,8 @@ come back as one prompt, in their own words ("Q1: yes (your recommendation: ...)
 quote them verbatim where your project keeps its record. Write what is settled into your brief file in the repo
 (`briefs/<topic>-grill-<date>.md`: Settled per round, Open), then ask the next round the same way; decide waits 3
 minutes for it, so they answer round after round on one screen. Facts are yours to find (a subagent), never a question.
-The last round asks them to confirm the brief; act on it only after they do. To keep even the answers out of a busy
+The last round asks them to confirm the brief, with `"last": true` on the card so decide closes right after it; act
+on it only after they do. To keep even the answers out of a busy
 thread (an orchestrator), hand a grill that will run past ~2 rounds to an agent of its own in its own pane, with
 the brief's path. The task's title names the topic and the round: it is what they see before `Y` (yes to all).
 
@@ -159,6 +160,9 @@ sequence at once.
 **A deadline?** `errands add --by 2026-12-20` (or `"2026-12-20 18:00"`): their list shows "due in Nd" and puts the
 soonest first. Unfinished when it passes, you are prompted once: set a later one (`errands edit <id> --by WHEN`), drop
 it, or tell them in your reply what slips.
+
+**Can a command tell when it's done?** `errands add --check 'ssh-add -l | grep -q ed25519'`: once a minute decide's
+timer runs it (in your folder) and closes the errand when it exits 0; you are told as if they had marked it done.
 
 **Change one you filed?** `errands edit <id> [add's options] [WHAT]` (a better `--why`, `--done-if`, `--link`...): same
 id, same place in their list; what you give replaces, the rest stays. Never drop and add again: it leaves a gap.

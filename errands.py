@@ -8,7 +8,7 @@ decide is for your decisions, errands for your hands).
   errands again [--here]      the screen from the errand you closed last (p in the screen goes back too): reopen one
                               done or dropped by mistake
   errands list [--here]       the list as text, grouped by machine (what `errands` prints to a pipe or an agent)
-  errands add --at HOST --done-if TEXT --why TEXT [--task ID] [--from WHEN] [--by WHEN] [--after ID]... [--copy TEXT]... [--again] [--no-page] [--only-human WHY] [--link URL [--browser NAME] [--point "TEXT|LABEL"]... [--js CODE|@FILE]]... WHAT
+  errands add --at HOST --done-if TEXT --why TEXT [--task ID] [--from WHEN] [--by WHEN] [--check CMD] [--after ID]... [--copy TEXT]... [--again] [--no-page] [--only-human WHY] [--link URL [--browser NAME] [--point "TEXT|LABEL"]... [--js CODE|@FILE]]... WHAT
                               an agent: you must do WHAT at HOST (or said you will when you are there). First check
                               the machine's logs and state yourself: file only what a person must do or judge.
                               WHAT is the smallest piece only a person can do (a sign-in, a token, a key to touch,
@@ -33,6 +33,9 @@ decide is for your decisions, errands for your hands).
                               --by 2026-12-20 or "2026-12-20 18:00": a deadline: the list shows "due in Nd" and puts
                               the soonest first; once it passes, its agent is prompted once (by `decide expire`'s
                               timer) to set a later one (`errands edit ID --by`), drop it, or tell the user
+                              --check CMD: a shell command that succeeds once it is done (`ssh-add -l | grep -q ed25519`,
+                              `test -e ~/x.log`): `decide expire`'s timer runs it (in this folder, 20 s at most) each
+                              minute and closes the errand itself when it exits 0, telling you as `errands done` would
                               --after ID (again for more): hidden until errand ID is off the list (done, dropped or
                               sent back), so the person never meets a step before the ones it needs
                               --copy TEXT (again for more): text they paste (a command, an address, a value): the
@@ -75,8 +78,14 @@ PROBE = r'''
 import glob, json, os, re, socket
 def GONE(text):   # the scripts a text names ($OPS/x.sh, ~/..., /...) that don't exist (deleted since)
     base = os.environ.get("OPS") or os.path.expanduser("~/.local/state/ops")
-    ps = re.findall(r"(?:\$\{?OPS\}?|~|/)[^\s\"'`()]*\.sh\b", text)
+    text = re.sub(r"\w+://\S+", " ", text)   # a URL is never a path (https://ntfy.sh)
+    ps = re.findall(r"(?:\$\{?OPS\}?|~|(?<![\w.-])/)[^\s\"'`()]*\.sh\b", text)
     ps = [re.sub(r"^\$\{?OPS\}?", base, os.path.expanduser(p)) for p in ps]
+    # `ops [@host] NAME` runs $OPS/NAME.sh on host (here without one): checked here only
+    # ponytail: NAME must have a hyphen (the <host>-<topic>-<date> convention), so prose like "ops next" never matches
+    for host, name in re.findall(r"\bops\s+(?:@([\w.-]+)\s+)?([\w.]+-[\w.-]*\w)", text):
+        if not host or host.split(".")[0] == socket.gethostname().split(".")[0]:
+            ps.append(os.path.join(base, name if name.endswith(".sh") else name + ".sh"))
     return [p for p in ps if p.startswith("/") and not os.path.exists(p)]
 def FROM(body):
     """[pane, connector] of the agent its OPS_FROM names, wherever it is set (in an if, "${OPS_FROM:-w2:pA}"): a herdr
@@ -220,6 +229,26 @@ def overdue(now=None):
     return out
 
 
+def checked():
+    """`decide expire` runs this too (every minute): each errand filed here with a --check whose command now exits 0 is
+    closed, and the agent that filed it told. Messages."""
+    out = []
+    for f in sorted(glob.glob(os.path.join(DIR, "*.json"))):
+        with contextlib.suppress(OSError, ValueError, KeyError):
+            e = json.load(open(f, encoding="utf-8"))
+            if not e.get("check") or later(e):
+                continue
+            try:
+                ok = subprocess.run(["sh", "-c", e["check"]], cwd=e.get("check_cwd") or None, timeout=20,
+                                    stdin=subprocess.DEVNULL, capture_output=True).returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                ok = False
+            if ok:
+                out.append(f"errand {e['id']}: its check passed; " + close_one(
+                    dict(e, _m=""), {}, f"its check passed ({e['check']})", True, quiet=True))
+    return out
+
+
 def card(e, n, width):
     """One errand as text: its number and id, what to do (wrapped), why it exists, who filed it."""
     pad = " " * 11   # under the text, past "  1. c59c  "
@@ -232,6 +261,8 @@ def card(e, n, width):
         out += textwrap.wrap(e["why"], width, initial_indent=pad + "Why: ", subsequent_indent=pad + "     ")
     if due_text(e):
         out.append(pad + "By: " + due_text(e))
+    if e.get("check"):
+        out.append(pad + "Closes itself: once it's done (the agent's check runs each minute)")
     for g in e.get("_gone") or []:
         out.append(pad + f"⚠ {g} no longer exists: likely stale")
     if e.get("tab"):
@@ -677,7 +708,7 @@ def edit(args):
 def add(args, old=None):
     at, why, what, task, frm, ls = None, "", [], None, None, []   # ls: [url, browser, points] per --link
     done_if, again, no_page, only, after, copy = None, False, False, None, [], []
-    by = None
+    by = check = None
     if old:   # edit: the old errand's fields unless given again
         at, why, done_if, task, only = old["at"], old.get("why", ""), old.get("done_if"), old.get("task"), old.get("only_human")
         after, copy, again, no_page = list(old.get("after", [])), list(old.get("copy", [])), True, True
@@ -695,6 +726,7 @@ def add(args, old=None):
         elif a == "--task" and args: task = args.pop(0)
         elif a == "--from" and args: frm = args.pop(0)
         elif a == "--by" and args: by = args.pop(0)
+        elif a == "--check" and args: check = args.pop(0)
         elif a == "--after" and args: after.append(args.pop(0))
         elif a == "--copy" and args: copy.append(args.pop(0))
         elif a == "--link" and args: ls.append([args.pop(0), None, [], None])
@@ -718,6 +750,8 @@ def add(args, old=None):
                '("story 4.2 deploys once the key is enrolled"), shown on the card')
     if ELIDED.search(what):
         refuse('errands add: "> ... >" leaves out steps: write every click, as they will see it')
+    if not ls and not URL.search(what) and (m := re.search(r"\b(open (the )?link|the link|open it)\b", what, re.I)):
+        refuse(f'errands add: "{m.group(0)}" but no link: --link URL (or the URL in the text), or say what to open')
     if not (ls or no_page or what.startswith("Look at the tab") or URL.search(what)) and WEB.search(what + " " + why):
         refuse("errands add: it happens on a web page but gives no address: --link URL (or the URL in the text). "
                "--no-page if no page is involved after all")
@@ -759,6 +793,8 @@ def add(args, old=None):
                                                  '"2026-12-20 18:00")')
         if due(extra) <= time.time():
             sys.exit(f"errands add: --by {by} has passed: a deadline still ahead")
+    if check:   # Ben 2026-12-20: errands that close themselves
+        extra.update(check=check, check_cwd=os.getcwd())
     if frm:
         extra["from"] = from_time(frm) or sys.exit(f'errands add: --from {frm}: an ISO date or date and time '
                                                     '("2026-12-09" or "2026-12-09 09:00")')
