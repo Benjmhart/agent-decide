@@ -171,7 +171,11 @@ assert d.install_hooks(mine, remove=True) == {"hooks": {"Stop": [{"hooks": [{"ty
 _df = {"at": "2099-12-18 09:00", "category": "code", "undo": "revert the merge commit"}
 assert d.decide_valid(dict(good, default=_df)) is None
 _soon = time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() + 2 * 86400))
-assert "3 days from now" in d.decide_valid(dict(good, default=dict(_df, at=_soon)))   # Ben: never less than 3 days
+assert "3 days after the user first sees it" in d.decide_valid(dict(good, default=dict(_df, at=_soon)))   # Ben: never less than 3 days
+_hid = time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() + 5 * 86400))   # hidden 5 days: 4 days ahead is too soon
+assert "first sees it" in d.decide_valid(dict(good, **{"from": _hid}, default=dict(_df, at=time.strftime(
+    "%Y-%m-%d %H:%M", time.localtime(time.time() + 4 * 86400)))))
+assert d.decide_valid(dict(good, **{"from": _hid}, default=_df)) is None
 for bad, why in ((dict(_df, category="money"), "money"), (dict(_df, category="publishing the post"), "no default"),
                  (dict(_df, category=""), "category"), (dict(_df, undo="no"), "undo"), (dict(_df, at="soon"), "at")):
     assert why in d.decide_valid(dict(good, default=bad)), (bad, d.decide_valid(dict(good, default=bad)))

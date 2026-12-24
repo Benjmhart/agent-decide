@@ -322,10 +322,13 @@ def default_valid(d):
         return '"default" is {"at": ..., "category": ..., "undo": ...}'
     if not from_time(df.get("at")):
         return '"default": "at" is when the default is taken, an ISO date and time ("2026-12-18 09:00")'
-    soonest = time.time() + DEFAULT_MIN_DAYS * 86400   # Ben 2026-12-17: a card's deadline is never less than 3 days
+    shown = time.time()   # a hidden card ("from") is shown only then: its 3 days count from there
+    with contextlib.suppress(TypeError, ValueError):
+        shown = max(shown, datetime.datetime.strptime(from_time(d.get("from")), "%Y-%m-%dT%H:%M:%S%z").timestamp())
+    soonest = shown + DEFAULT_MIN_DAYS * 86400   # Ben 2026-12-17: a card's deadline is never less than 3 days
     if datetime.datetime.strptime(from_time(df["at"]), "%Y-%m-%dT%H:%M:%S%z").timestamp() < soonest:
-        return (f'"default": "at" is {DEFAULT_MIN_DAYS} days from now at the soonest (the user may be away that '
-                f'long): {time.strftime("%Y-%m-%d %H:%M", time.localtime(soonest))} or later')
+        return (f'"default": "at" is {DEFAULT_MIN_DAYS} days after the user first sees it at the soonest (they may be '
+                f'away that long): {time.strftime("%Y-%m-%d %H:%M", time.localtime(soonest))} or later')
     cat = str(df.get("category") or "").strip()
     if not cat:
         return ('"default": "category" names what kind of question this is (code, docs, scope, order, tooling...); '
