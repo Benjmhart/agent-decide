@@ -750,9 +750,17 @@ def relay_apply(op, src):
             return "refused: not JSON"
         if not isinstance(e, dict) or f".local/state/errands/{e.get('id')}.json" != p:
             return "refused: not that errand"
+        # an errand's check is a command `decide expire` runs here: only this machine sets it, a target never does
+        old = {}
+        with contextlib.suppress(OSError, ValueError):
+            old = json.load(open(state(p), encoding="utf-8"))
+        for k_ in ("check", "check_cwd"):
+            e.pop(k_, None)
+            if isinstance(old, dict) and k_ in old:
+                e[k_] = old[k_]
         os.makedirs(os.path.dirname(state(p)), exist_ok=True)
         with open(state(p), "w", encoding="utf-8") as fh:
-            fh.write(op["content"])
+            fh.write(json.dumps(e, ensure_ascii=False, indent=1))
         return f"wrote {p}"
     if k == "append":
         ops = os.path.realpath(os.environ.get("ERRANDS_SCRIPTS") or os.environ.get("OPS") or os.path.join(home, ".local/state/ops"))

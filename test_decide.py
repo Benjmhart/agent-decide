@@ -417,6 +417,21 @@ try:
         open(_flag, "w").close()
         assert "check passed" in e.checked()[0] and not os.path.exists(os.path.join(e.DIR, x["id"] + ".json"))
         assert "check passed" in _told[-1][1]
+        # a hung check is killed with its whole pipeline at the timeout (the sleep behind sh too), and counts as failed
+        _pid = os.path.join(tempfile.mkdtemp(), "pid")
+        _y = e.file_errand("laptop", "hang test", "t", done_if="ok", check=f"sh -c 'echo $$ > {_pid}; exec sleep 60' | cat",
+                           check_cwd="/")
+        _cs, e.CHECK_SECS = e.CHECK_SECS, 1
+        try:
+            assert e.checked() == [] and os.path.exists(os.path.join(e.DIR, _y["id"] + ".json"))
+        finally:
+            e.CHECK_SECS = _cs
+            os.remove(os.path.join(e.DIR, _y["id"] + ".json"))
+        time.sleep(0.2)
+        try:
+            os.kill(int(open(_pid).read()), 0); raise AssertionError("the check's sleep outlived its timeout")
+        except ProcessLookupError:
+            pass
     finally:
         e.submit = _esub
     _bin = tempfile.mkdtemp(); _clip = os.path.join(_bin, "clip.txt")
@@ -870,6 +885,14 @@ for bad in [{"op": "rm", "path": ".ssh/id_ed25519"}, {"op": "rm", "path": ".loca
             {"op": "connect", "via": "fake", "args": ["run", "a1", "x"]}, {"op": "shell", "path": "x"}]:
     assert d.relay_apply(bad, "desk").startswith("refused"), bad
 assert d.relay_apply({"op": "write", "path": ".local/state/errands/ab.json", "content": '{"id": "ab"}'}, "desk").startswith("wrote")
+# a target never sets an errand's check (a command decide expire runs here): dropped, or the local one kept
+_ab = os.path.join(d.STATE_ROOT, "errands", "ab.json")
+d.relay_apply({"op": "write", "path": ".local/state/errands/ab.json", "content": '{"id": "ab", "check": "touch /tmp/owned"}'}, "desk")
+assert "check" not in json.load(open(_ab))
+open(_ab, "w").write('{"id": "ab", "check": "true", "check_cwd": "/"}')
+d.relay_apply({"op": "write", "path": ".local/state/errands/ab.json", "content": '{"id": "ab", "what": "x", "check": "rm -rf ~"}'}, "desk")
+assert (lambda j: (j["check"], j["check_cwd"], j["what"]))(json.load(open(_ab))) == ("true", "/", "x")
+os.remove(_ab)
 # Tab's list: ↓↓ wraps past the end, Enter returns that index, Tab/q returns None and opens nothing
 if d.curses:
     class Scr:

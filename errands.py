@@ -229,6 +229,9 @@ def overdue(now=None):
     return out
 
 
+CHECK_SECS = 20   # a --check gets this long each minute
+
+
 def checked():
     """`decide expire` runs this too (every minute): each errand filed here with a --check whose command now exits 0 is
     closed, and the agent that filed it told. Messages."""
@@ -238,11 +241,16 @@ def checked():
             e = json.load(open(f, encoding="utf-8"))
             if not e.get("check") or later(e):
                 continue
-            try:
-                ok = subprocess.run(["sh", "-c", e["check"]], cwd=e.get("check_cwd") or None, timeout=20,
-                                    stdin=subprocess.DEVNULL, capture_output=True).returncode == 0
-            except (OSError, subprocess.SubprocessError):
-                ok = False
+            ok = False
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                # own process group: a timeout kills the whole pipeline (a hung `ssh ... | grep` too), not only sh
+                pr = subprocess.Popen(["sh", "-c", e["check"]], cwd=e.get("check_cwd") or None, start_new_session=True,
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                try:
+                    ok = pr.wait(timeout=CHECK_SECS) == 0
+                except subprocess.TimeoutExpired:
+                    os.killpg(pr.pid, 9)   # sh is not reaped yet, so its group id can't be anyone else's
+                    pr.wait()
             if ok:
                 out.append(f"errand {e['id']}: its check passed; " + close_one(
                     dict(e, _m=""), {}, f"its check passed ({e['check']})", True, quiet=True))
@@ -898,7 +906,8 @@ def script_done(e, ms, note="", kind="skipped"):
 def reopen(e, ms):
     """File a closed errand again, as it was, on its machine; one marked done tells its agent. A message."""
     m, was = e["_m"], e.pop("_closed")
-    e.pop("_closed_at", None)
+    for k in ("_closed_at", "check", "check_cwd"):   # a check that closed it would close it again within a minute
+        e.pop(k, None)
     body = json.dumps({k: v for k, v in e.items() if not k.startswith("_")}, ensure_ascii=False, indent=1)
     if relayed(m, ms):
         relay_op(m, {"op": "write", "path": f".local/state/errands/{e['id']}.json", "content": body})
