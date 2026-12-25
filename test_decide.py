@@ -995,7 +995,7 @@ if d.curses:
     d.decide_ui(Slow(["enter", "o", "enter", "q"]), {"": ("h", None)})
     d.decide_pending, d.jump, d.decide_send = old
     assert sent == [[("pick", 1), ("pick", 1)]], sent
-    # a card taller than the pane (micro's 31 rows): its options and key hints stay on screen, its context scrolls
+    # a card taller than the pane (31 rows): its options and key hints stay on screen, its context scrolls
     class Short(Slow):
         def getmaxyx(s): return (31, 80)
         def erase(s): s.rows = {}
