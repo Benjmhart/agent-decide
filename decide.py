@@ -376,16 +376,19 @@ def decide_expire(now=None):
         a = {"machine": "", "pane_id": ag.get("pane"), "workspace": ag.get("repo") or "?", "host": HOST,
              "via": ag.get("via") or "herdr"}
         said = answer_text(d, default_answers(d))
+        if not decide_remove("", None, a["pane_id"] or "", d.get("id"), "claim"):
+            continue   # being answered right now, or gone
         try:
             submit("", a["pane_id"], via=a["via"], text=(
                 f"[decide] No answer by {d['default']['at']}: your default is taken ({t.get('id')}):\n" + "\n".join(said)
                 + "\nCarry on with it. It is logged; if the user answers otherwise later, it reaches you as a change: "
                 f"undo then as you said ({d['default']['undo']})."))
         except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+            decide_remove("", None, a["pane_id"], d.get("id"), "back")
             out.append(f"{a['workspace']} ({a['pane_id']}): default due, agent not reached ({e}); tried again next run")
             continue
+        decide_remove("", None, a["pane_id"], d.get("id"))
         with contextlib.suppress(OSError):
-            os.remove(f)
             remember("decide", {"agent": a, "card": d, "said": said, "default": True})
         out.append(f"{a['workspace']} ({a['pane_id']}): default taken: " + "; ".join(said))
     return out
@@ -743,8 +746,9 @@ def relay_apply(op, src):
     if not isinstance(p, str):
         return "refused: no path"
     if k == "rm" and re.fullmatch(r"\.local/state/(decide|errands)/[\w.-]+\.json", p):
-        with contextlib.suppress(OSError):
-            os.remove(state(p))
+        with contextlib.suppress(OSError, ValueError):   # a card's rm names its id: the agent's next card stays
+            if not op.get("id") or json.load(open(state(p), encoding="utf-8")).get("id") == op["id"]:
+                os.remove(state(p))
         return f"removed {p}"
     if k == "write" and re.fullmatch(r"\.local/state/errands/\w+\.json", p):
         try:
@@ -874,18 +878,31 @@ def decide_files(m, ms):
         return []
 
 
-def decide_remove(m, ms, pane):
-    if not m:
-        try:
-            os.remove(decide_file(pane))
-        except OSError:
-            pass
-        return
+# an answer claims its card by renaming it first, so decide_send and `decide expire` never both answer one, and a late
+# remove never takes the agent's next card; "back" gives back a claim whose answer didn't go, "done" ends it
+CLAIM = ("import json, os, sys\nhow, p, i = sys.argv[1:4]\nc = p + '.' + i\n"
+         "if how == 'claim':\n try: os.rename(p, c)\n except OSError: sys.exit(1)\n"
+         " try: ok = json.load(open(c, encoding='utf-8')).get('id') == i\n except (OSError, ValueError): ok = False\n"
+         " if not ok: os.replace(c, p) if not os.path.exists(p) else os.remove(c)\n sys.exit(0 if ok else 1)\n"
+         "try: os.replace(c, p) if how == 'back' and not os.path.exists(p) else os.remove(c)\nexcept OSError: pass\n")
+
+
+def decide_remove(m, ms, pane, cid, how="done"):
+    """Claim ("claim"), give back ("back") or remove ("done") pane's card cid on machine m. True once claimed."""
     rel = ".local/state/decide/" + pane.replace(":", "_") + ".json"
-    if relayed(m, ms):
-        return relay_op(m, {"op": "rm", "path": rel})
-    subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", ms[m][1], "rm -f " + shlex.quote(rel)],
-                   capture_output=True, timeout=15, stdin=subprocess.DEVNULL)
+    if relayed(m, ms):   # its machine applies the rm later, only while the file still holds cid
+        if how == "done":
+            relay_op(m, {"op": "rm", "path": rel, "id": cid})
+        return True
+    cmd = ["python3", "-c", CLAIM, how, rel, str(cid)]
+    if m:
+        cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", ms[m][1], shlex.join(cmd)]
+    else:
+        cmd[0], cmd[4] = sys.executable, decide_file(pane)
+    try:
+        return subprocess.run(cmd, capture_output=True, timeout=15, stdin=subprocess.DEVNULL).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 def agents_on(m, ms, via=None):
@@ -1000,15 +1017,21 @@ def decide_send(a, d, answers, ms):
     if not cur:
         return "the agent is gone: not sent"
     said, seq = answer_text(d, answers), cur.get("state_change_seq")
-    if d.get("source") == "selector":
-        if cur.get("agent_status") not in ("blocked", "unknown"):
-            return "its question is no longer open: not sent"
-        for kind, v in selector_keys(d, answers):
-            connect(m, ms, a["via"], kind, p, v)
-    else:
-        submit(m, p, via=a["via"], ms=ms, text="[decide] The user's answer" + (f" ({d['task']['id']})" if d.get("task", {}).get("id") else "") + ":\n"
-               + "\n".join(said))
-    decide_remove(m, ms, p)
+    if d.get("source") == "selector" and cur.get("agent_status") not in ("blocked", "unknown"):
+        return "its question is no longer open: not sent"
+    if not decide_remove(m, ms, p, d.get("id"), "claim"):
+        return "its question changed or went since: not sent"
+    try:
+        if d.get("source") == "selector":
+            for kind, v in selector_keys(d, answers):
+                connect(m, ms, a["via"], kind, p, v)
+        else:
+            submit(m, p, via=a["via"], ms=ms, text="[decide] The user's answer" + (f" ({d['task']['id']})" if d.get("task", {}).get("id") else "") + ":\n"
+                   + "\n".join(said))
+    except BaseException:
+        decide_remove(m, ms, p, d.get("id"), "back")
+        raise
+    decide_remove(m, ms, p, d.get("id"))
     with contextlib.suppress(OSError):
         remember("decide", {"agent": a, "card": d, "said": said})
     if relayed(m, ms):

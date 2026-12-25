@@ -194,6 +194,19 @@ _out = d.decide_expire(now=d.datetime.datetime(2026, 12, 18, 10, 0).timestamp())
 d.submit = _sub
 assert len(_out) == 1 and "default taken" in _out[0] and _told[0][0] == "w9:p9" and "revert the merge" in _told[0][1], (_out, _told)
 assert not os.path.exists(d.decide_file("w9:p9")) and d.history("decide")[-1]["default"] is True
+# an answer and a due default never both go: whichever claims the card first answers it; a late remove leaves the
+# agent's next card alone
+_ag, d.agents_on = d.agents_on, lambda m, ms, via=None: [{"pane_id": "w9:p9", "agent_status": "working", "state_change_seq": 1}]
+_c = d.json.load(open(d.decide_write(dict(_od, default=dict(_df, at=d.from_time("2026-12-18 09:00"))), "w9:p9", "ask", "fake")))
+_told, _late = [], d.datetime.datetime(2026, 12, 18, 10, 0).timestamp()
+d.submit = lambda m, p, text="", via="herdr", ms=None: _told.append((p, text, d.decide_expire(now=_late)))
+assert "sent" in d.decide_send({"machine": "", "pane_id": "w9:p9", "via": "fake"}, _c, d.default_answers(_c), {})
+assert len(_told) == 1 and _told[0][2] == [] and not d.glob.glob(d.decide_file("w9:p9") + "*"), _told
+_c2 = d.json.load(open(d.decide_write(_od, "w9:p9", "ask", "fake")))   # round 2 is here before round 1's answer goes
+assert "changed or went" in d.decide_send({"machine": "", "pane_id": "w9:p9", "via": "fake"}, _c, d.default_answers(_c), {})
+assert d.json.load(open(d.decide_file("w9:p9")))["id"] == _c2["id"]
+os.remove(d.decide_file("w9:p9"))
+d.submit, d.agents_on = _sub, _ag
 # the Stop hook: a reply that asks, with no question filed here, is held once for `decide ask`
 _who, d.whoami = d.whoami, lambda: ("fake", "w9:p8")
 ask_ev = lambda **k: json.dumps(dict({"last_assistant_message": "Done.\n\nShould I merge it now?"}, **k))
@@ -870,7 +883,7 @@ assert ms["far"] == ("far", "relay") and d.decide_files("far", ms) == [card], ms
 assert [a["pane_id"] for a in d.agents_on("far", ms, "fake")] == ["a1"]
 assert [x["id"] for x in E_.probe("far", ms)["errands"]] == ["ff01"]
 d.submit("far", "a1", "hello", "fake", ms)   # a write: into the outbox, not over ssh
-d.decide_remove("far", ms, "a1")
+d.decide_remove("far", ms, "a1", "c1")
 E_.close_one(dict(er, _m="far"), ms, "", False, quiet=True)
 E_.script_done({"script": "~/ops/far-x.sh", "_m": "far", "agent": {}}, ms, "", "dropped")
 ops = d.relay_ops("far")
@@ -883,6 +896,9 @@ except RuntimeError: pass
 os.makedirs(d.DECIDE_DIR, exist_ok=True); open(os.path.join(d.DECIDE_DIR, "a1.json"), "w").write("{}")
 assert d.relay_apply({"op": "rm", "path": ".local/state/decide/a1.json"}, "desk").startswith("removed")
 assert not os.path.exists(os.path.join(d.DECIDE_DIR, "a1.json"))
+open(os.path.join(d.DECIDE_DIR, "a1.json"), "w").write('{"id": "new"}')   # an rm for the answered card keeps the next
+d.relay_apply({"op": "rm", "path": ".local/state/decide/a1.json", "id": "old"}, "desk")
+assert os.path.exists(os.path.join(d.DECIDE_DIR, "a1.json")); os.remove(os.path.join(d.DECIDE_DIR, "a1.json"))
 for bad in [{"op": "rm", "path": ".ssh/id_ed25519"}, {"op": "rm", "path": ".local/state/decide/../../x.json"},
             {"op": "write", "path": ".local/state/errands/ab.json", "content": '{"id": "zz"}'},
             {"op": "append", "path": "/etc/passwd", "content": "x"}, {"op": "connect", "via": "fake", "args": ["prompt", "w9:p9", "x"]},
