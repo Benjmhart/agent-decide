@@ -1089,7 +1089,7 @@ def decide_ui(scr, ms, back=0, only=None):
     # a card left partway (o, Tab) keeps the answers already given and resumes at the next question
     partial = {}
     lock, S = threading.Lock(), {"cards": [], "restating": {}, "polls": 0, "sending": 0, "quiet": time.time(), "run": True,
-                                 "grill": None}   # who answered a grill round last; its next round is waited for
+                                 "grill": set()}   # whose grill round was answered: their next rounds are waited for
     ident = lambda a, d, note: (a["machine"], a["pane_id"], d and d.get("id"), note)
     who_of = lambda a: f"{a['workspace']} on {a['host']}"
     PROSE = "asked in prose"
@@ -1300,7 +1300,7 @@ def decide_ui(scr, ms, back=0, only=None):
                     if done:
                         return log
                     show([("decide", curses.A_BOLD)], ["Looking for questions on " + ", ".join(v[0] for v in ms.values()) + "…"
-                          if not S["polls"] else (f"Waiting for {S['grill']}'s next grill round (q quits)." if S["grill"] else
+                          if not S["polls"] else (f"Waiting for the next grill round of {', '.join(sorted(S['grill']))} (q quits)." if S["grill"] else
                           "Nothing to answer right now; checking for follow-ups.") + " p goes back to an earlier answer."], [], 0, set(), False)
                     c = key(scr)
                     if c in ("q", "esc"):
@@ -1445,8 +1445,8 @@ def decide_ui(scr, ms, back=0, only=None):
             if answers:
                 with lock:
                     S["sending"] += 1
-                    # a quick card after, or a round marked "last" (Ben 2026-12-20): no round to wait for
-                    S["grill"] = who if any(q.get("recommend") for q in qs) and not d.get("last") else None
+                    # its quick card after, or a round marked "last" (Ben 2026-12-20): no round to wait for from it
+                    (S["grill"].add if any(q.get("recommend") for q in qs) and not d.get("last") else S["grill"].discard)(who)
                 threading.Thread(target=send, args=(a, d, answers, prev), daemon=True).start()
                 if prev:
                     pos -= 1

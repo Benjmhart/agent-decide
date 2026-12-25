@@ -1003,6 +1003,15 @@ if d.curses:
     d.decide_ui(Slow(["enter", "Y"]), {"": ("h", None)})
     d.decide_pending, d.decide_send, d.GRILL_WAIT, d.FOLLOWUP_WAIT = old
     assert sent and time.time() - _t < 20, time.time() - _t
+    # another agent's last round (or quick card) answered meanwhile doesn't end the wait for G's next round
+    H = (dict(G[0], pane_id="H", workspace="H"), dict(G[1], id="H", last=True), "")
+    sent, old = [], (d.decide_pending, d.decide_send, d.GRILL_WAIT, d.FOLLOWUP_WAIT)
+    d.decide_pending, d.GRILL_WAIT, d.FOLLOWUP_WAIT = (lambda ms, asked: [c for c in (G, H) if c[1]["id"] not in sent]), 60, 0.3
+    d.decide_send = lambda a, c, answers, ms: sent.append(c["id"]) or "sent"
+    _scr = Slow(["enter", "Y", "enter", "Y"] + ["x"] * 20)
+    d.decide_ui(_scr, {"": ("h", None)})
+    d.decide_pending, d.decide_send, d.GRILL_WAIT, d.FOLLOWUP_WAIT = old
+    assert len(sent) == 2 and not _scr.keys, (sent, _scr.keys)
     # grill rounds come after the quick cards; `decide grill` shows only them
     for only, want in ((None, ["A", "G"]), ("grill", ["G"])):
         sent, old = [], (d.decide_pending, d.decide_send, d.GRILL_WAIT)
