@@ -432,6 +432,14 @@ try:
             e.edit([x["id"], "--check", f"test -e {_flag}"])
         assert "Closes itself" in e.card(json.load(open(os.path.join(e.DIR, x["id"] + ".json"))), 1, 200)
         assert e.checked() == [] and os.path.exists(os.path.join(e.DIR, x["id"] + ".json"))
+        with contextlib.redirect_stdout(io.StringIO()):   # --check "" takes it off; another edit keeps it as it was
+            e.edit([x["id"], "--check", ""])
+            assert "check" not in json.load(open(os.path.join(e.DIR, x["id"] + ".json")))
+            e.edit([x["id"], "--check", f"test -e {_flag}"])
+            _cwd = os.getcwd(); os.chdir("/")
+            e.edit([x["id"], "--why", "a better why"])
+            os.chdir(_cwd)
+        assert json.load(open(os.path.join(e.DIR, x["id"] + ".json")))["check_cwd"] == _cwd
         open(_flag, "w").close()
         assert "check passed" in e.checked()[0] and not os.path.exists(os.path.join(e.DIR, x["id"] + ".json"))
         assert "check passed" in _told[-1][1]

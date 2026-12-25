@@ -35,7 +35,8 @@ decide is for your decisions, errands for your hands).
                               timer) to set a later one (`errands edit ID --by`), drop it, or tell the user
                               --check CMD: a shell command that succeeds once it is done (`ssh-add -l | grep -q ed25519`,
                               `test -e ~/x.log`): `decide expire`'s timer runs it (in this folder, 20 s at most) each
-                              minute and closes the errand itself when it exits 0, telling you as `errands done` would
+                              minute and closes the errand itself when it exits 0, telling you as `errands done` would;
+                              `errands edit ID --check ""` takes it off
                               --after ID (again for more): hidden until errand ID is off the list (done, dropped or
                               sent back), so the person never meets a step before the ones it needs
                               --copy TEXT (again for more): text they paste (a command, an address, a value): the
@@ -823,7 +824,8 @@ def add(args, old=None):
         extra.update({"link": links[0]} if len(links) == 1 else {"links": links})
     if old:
         mine = ("id", "at", "what", "why", "added", "agent", "task", "done_if", "only_human", "after", "copy")
-        extra = {**{k: v for k, v in old.items() if k not in mine and not (ls and k in ("link", "links"))}, **extra}
+        extra = {**{k: v for k, v in old.items() if k not in mine and not (ls and k in ("link", "links"))
+                    and not (check == "" and k in ("check", "check_cwd"))}, **extra}   # --check "": none
         e = file_errand(at, what, why, eid=old["id"], added=old["added"], **extra)
         return print(f"errand {e['id']} changed: at {at}: {e['what']}")
     e = file_errand(at, what, why, **extra)
