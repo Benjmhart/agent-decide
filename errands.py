@@ -54,7 +54,7 @@ to, as an errand's filer. ERRANDS_STRICT=0 turns add's refusals into warnings. S
 machine list and prompt.
 """
 import contextlib, datetime, glob, json, os, re, shlex, shutil, subprocess, sys, textwrap, time
-from decide import write_durable, relayed, relay_bundle, relay_op, browse, remember, history, HOST, STATE_ROOT, from_time, later, when, machines, submit, git_repo, whoami, jump, key, prompt, curses
+from decide import fit, scroll, write_durable, relayed, relay_bundle, relay_op, browse, remember, history, HOST, STATE_ROOT, from_time, later, when, machines, submit, git_repo, whoami, jump, key, prompt, curses
 
 DIR = os.path.join(STATE_ROOT, "errands")
 WEB = re.compile(r"\b(admin|console|dashboard|web ?app|website|portal|spreadsheet|(?<!-)sheet|settings page|account page|web page)\b", re.I)
@@ -427,17 +427,15 @@ def tui(scr, here=False, back=0):
                 + "; ".join(f'{x["id"]} "{x.get("what", "")[:80]}"' for x in deps)
                 + ". Rewrite or drop them too if this changes them.") if deps else ""
 
-    def draw(e, n, items_, sel):
+    def draw(e, n, items_, sel, off=0):
+        """The errand; the context's scroll offset kept in bounds (a card taller than the pane: decide's fit)."""
         h, w = scr.getmaxyx()
         scr.erase()
-        y = 0
+        upper, opts, hint = [], [], []
+        cur = upper
 
         def put(text, attr=0, ind=""):
-            nonlocal y
-            for ln in textwrap.wrap(text, max(20, w - 1 - len(ind))) or [""]:
-                if y < h - 1:
-                    scr.addstr(y, 0, (ind + ln)[:w - 1], attr)
-                    y += 1
+            cur.extend(((ind + ln)[:w - 1], attr) for ln in textwrap.wrap(text, max(20, w - 1 - len(ind))) or [""])
         put((f"[{e['_closed']} {when(e.get('_closed_at')) or 'earlier'}]" if e.get("_closed") else f"[{n} of {len(todo)}]")
             + f"  at {e['at']}" + ("  (you are here)" if e["at"] == HOST else "") + f"  ·  for {who(e)}"
             + (f", filed {when(e.get('added'))}" if when(e.get("added")) else ""), curses.A_BOLD)
@@ -460,15 +458,21 @@ def tui(scr, here=False, back=0):
             put("")
             put("Why: " + e["why"], curses.A_DIM)
         put("")
+        cur, a0, a1 = opts, 0, 0
         for i, (k, label) in enumerate(items_):
+            a0 = len(opts) if i == sel else a0
             put(f"{'❯' if i == sel else ' '} {label}", curses.A_REVERSE if i == sel else 0)
-        put("")
+            a1 = len(opts) if i == sel else a1
+        cur = hint
         put("Enter choose · ↑/↓ move · " + ("r reopen · s skip · o open the chat · " if e.get("_closed") else "d ran · s skip · w won't run · " + ("t stale · u unclear · m message · " if e["agent"].get("pane") else "") + "x drop · " + ("o open the chat · " if e["agent"].get("pane") else "") if not e["id"] else "f front · " + ("c copy · " if e.get("copy") else "") + ("l link" + ("s (all)" if len(links_of(e)) > 1 else "") + " · " if links_of(e) and e["at"] == HOST else "") + "d done · s skip · t stale · u unclear · b stage here · e stage on… · m message · x drop · o open the chat · ") + "Tab list all · p back · q quit", curses.A_DIM)
         with lock:
-            lines = ([f"telling {busy[0]} agent(s)…"] if busy[0] else []) + log[-max(0, h - y - 2):]
-        for ln in lines:
-            put(ln, curses.A_DIM)
+            lines = ([f"telling {busy[0]} agent(s)…"] if busy[0] else []) + log[-max(1, h):]
+        tail = [(ln[:w - 1], curses.A_DIM) for ln in lines]
+        rows, off = fit(h - 1, upper, opts, a0, a1, hint, tail, off)
+        for y, (ln, attr) in enumerate(rows[:h - 1]):
+            scr.addstr(y, 0, ln, attr)
         scr.refresh()
+        return off
 
     i = max(0, base - back)
     while i < len(seq):
@@ -509,10 +513,13 @@ def tui(scr, here=False, back=0):
             opts.append(("x", "✖ Drop: no longer needed (its .log says so; nobody is told)"))
             if e["agent"].get("pane"):
                 opts.append(("o", "↗ Open the agent's chat"))
-        sel = 0
+        sel, off = 0, 0
         while True:
-            draw(e, n, opts, sel)
+            off = draw(e, n, opts, sel, off)
             c = key(scr)
+            if scroll(scr, c, off) is not None:   # the context of an errand taller than the pane
+                off = scroll(scr, c, off)
+                continue
             if c in ("up", "k"):
                 sel = (sel - 1) % len(opts)
                 continue

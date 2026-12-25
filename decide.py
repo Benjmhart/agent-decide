@@ -231,6 +231,38 @@ def prompt(scr, label):
     return s.strip()
 
 
+def fit(R, upper, opts, a0, a1, hint, tail, off=0):
+    """A card's rows, in R rows: upper (the context), opts (the choices; the chosen one is opts[a0:a1]), hint (the
+    keys), tail (status and log), each a list of (text, attr). Fits: all of it, tail in the rows left. Taller: the
+    hint on the last rows and the options above it (scrolled to the chosen one if they don't all fit); the context
+    in the rows left, from line off, with a line saying how much more there is (PgUp/PgDn, [ ]). (rows, off kept in
+    bounds)."""
+    if len(upper) + len(opts) + 1 + len(hint) <= R:
+        rows = upper + opts + [("", 0)] + hint
+        return rows + tail[-(R - len(rows)):] if R > len(rows) else rows, 0
+    hint = hint[-max(1, R // 3):]
+    space = R - len(hint)
+    n = min(len(opts), max(space - 4, a1 - a0, 1))   # the options, leaving the context 4 rows if they can
+    first = max(0, min(a0, a1 - n, len(opts) - n))
+    room = space - n - 1   # the context's rows, less the scroll line
+    rows = []
+    if room > 0:
+        off = max(0, min(off, len(upper) - room))
+        left = len(upper) - off - room
+        rows = upper[off:off + room] + [(f"{'↑' if off else ' '}{'↓' if left > 0 else ' '} {off + max(0, left)} more lines"
+                                         " · PgUp/PgDn or [ ] scroll", curses.A_BOLD if curses else 0)]
+    else:
+        off = 0
+    return rows + opts[first:first + n] + hint, off
+
+
+def scroll(scr, c, off):
+    """A PgUp/PgDn ([ ]) key's new context offset, half a screen on; None for any other key."""
+    if c not in ("pgup", "pgdn", "[", "]"):
+        return None
+    return off + (scr.getmaxyx()[0] // 2) * (-1 if c in ("pgup", "[") else 1)
+
+
 def browse(scr, title, lines, sel=0):
     """Every open ask on one screen, one line each, to pick any rather than go through them in order: ↑/↓ move, Enter opens the chosen one, Tab/Esc/q goes back. Its index, or None."""
     if not lines:
@@ -1195,25 +1227,9 @@ def decide_ui(scr, ms, back=0, only=None):
                      + ("b stage here · e stage on… · " if any(k == "stage_here" for k, _ in items) else "")
                      if items else "") + "Tab list all · p back · q quit", curses.A_DIM)
         st, lg = status()
-        if len(upper) + len(opts) + 1 + len(hint) <= R:   # it fits: as it always was, the log in the rows left
-            rows = upper + opts + wrap("") + hint
-            k = R - len(rows)   # the status lines first, then as much of the log as fits
-            rows += [(ln[:w - 1], curses.A_DIM) for ln in (st + (lg[-(k - len(st)):] if k > len(st) else []))[:k]]
-            off = 0
-        else:
-            hint = hint[-max(1, R // 3):]
-            space = R - len(hint)
-            n = min(len(opts), max(space - 4, a1 - a0, 1))   # the options, leaving the context 4 rows if they can
-            first = max(0, min(a0, a1 - n, len(opts) - n))
-            room = space - n - 1   # the context's rows, less the scroll line
-            if room > 0:
-                off = max(0, min(off, len(upper) - room))
-                left = len(upper) - off - room
-                rows = upper[off:off + room] + [(f"{'↑' if off else ' '}{'↓' if left > 0 else ' '} "
-                                                 f"{off + max(0, left)} more lines · PgUp/PgDn or [ ] scroll", curses.A_BOLD)]
-            else:
-                rows, off = [], 0
-            rows += opts[first:first + n] + hint
+        k = max(0, R - len(upper) - len(opts) - 1 - len(hint))   # the status lines first, then as much of the log as fits
+        tail = [(ln[:w - 1], curses.A_DIM) for ln in (st + (lg[-(k - len(st)):] if k > len(st) else []))[:k]]
+        rows, off = fit(R, upper, opts, a0, a1, hint, tail, off)
         for y, (ln, attr) in enumerate(rows[:R]):
             scr.addstr(y, 0, ln, attr)
         scr.refresh()
@@ -1235,8 +1251,8 @@ def decide_ui(scr, ms, back=0, only=None):
             if c is None:
                 continue
             kind, v = items[sel]
-            if c in ("pgup", "pgdn", "[", "]"):   # the context of a card taller than the pane
-                off += (scr.getmaxyx()[0] // 2) * (-1 if c in ("pgup", "[") else 1)
+            if scroll(scr, c, off) is not None:   # the context of a card taller than the pane
+                off = scroll(scr, c, off)
             elif c in ("up", "k"):
                 sel = (sel - 1) % len(items)
             elif c in ("down", "j"):

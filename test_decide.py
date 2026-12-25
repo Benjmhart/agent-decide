@@ -1014,6 +1014,20 @@ if d.curses:
     assert "Enter choose" in "".join(first.values()) and "PgUp/PgDn" in "".join(first.values()), first
     assert "Sentence 0 " in "".join(first.values()) and "Sentence 0 " not in "".join(later.values()), later   # PgDn scrolled it
     assert sent == [[("pick", 2)]], sent
+    # an errand taller than the pane: the same, on errands' screen
+    tall_e = {"id": "ee01", "at": d.HOST, "what": " ".join(f"Sentence {i} of a long errand that wraps across the pane." for i in range(60)),
+              "agent": {"repo": "proj", "machine": "", "pane": "", "via": "fake"}, "_m": ""}
+    import errands as E2
+    old = E2.gather, E2.history
+    E2.gather, E2.history = (lambda *a, **k: ({"": (d.HOST, None)}, [tall_e], [])), (lambda kind: [])
+    sc = Short(["pgdn"])
+    with contextlib.suppress(SystemExit):
+        E2.tui(sc)
+    E2.gather, E2.history = old
+    shown = [f for f in sc.frames if any("Sentence" in t for t in f.values())]
+    first, later = shown[0], shown[-1]
+    assert "Done" in "".join(first.values()) and "Enter choose" in "".join(first.values()) and max(first) < 30, first
+    assert "Sentence 0 " in "".join(first.values()) and "Sentence 0 " not in "".join(later.values()), later
     # b / e stage what a card is about: its page opened on the machine chosen (e), else its agent asked (b, here)
     import tabs as T_
     opened, asked, old = [], [], (d.decide_pending, d.submit, T_.open_link)
