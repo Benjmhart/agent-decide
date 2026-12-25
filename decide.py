@@ -732,9 +732,24 @@ RELAY_DIR = os.path.join(STATE_ROOT, "relay")
 RELAY_FRESH = 600   # s: an older snapshot means the relay stopped: its machine is not shown
 RELAY_VERBS = ("prompt", "keys", "text")
 # a card claimed by an answer from TARGET, by pane ("w1_p1"): False when it was no longer there to claim (answered
-# here, its default taken, a new card), so that answer's keys and prompt are refused; one relay round's worth
-# ponytail: per round: an outbox taken between an answer's claim and its prompt sends that prompt unguarded
+# here, its default taken, a new card), so that answer's keys and prompt are refused. A refusal is kept RELAY_HOLD s
+# in TARGET's held file: an outbox taken between an answer's claim and its prompt refuses that prompt next round
 RELAY_HELD = {}
+RELAY_HOLD = 180
+
+
+def relay_held(t, kept=None):
+    """Load TARGET t's refusals into RELAY_HELD (kept None; their times back), or save RELAY_HELD's (kept: those times)."""
+    f, now = os.path.join(RELAY_DIR, re.sub(r"[^\w.-]", "_", t) + ".held.json"), time.time()
+    if kept is None:
+        kept = {}
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            kept = {k: at for k, at in json.load(open(f, encoding="utf-8")).items() if now - at < RELAY_HOLD}
+        RELAY_HELD.clear()
+        RELAY_HELD.update(dict.fromkeys(kept, False))
+        return kept
+    os.makedirs(RELAY_DIR, exist_ok=True)
+    write_durable(f, json.dumps({k: kept.get(k, now) for k, v in RELAY_HELD.items() if v is False}))
 
 
 def relayed(m, ms):
@@ -865,8 +880,7 @@ def relay(targets):
         if r.returncode:
             print(f"{t}: unreachable ({r.stderr.strip()[:120]})")
             continue
-        taken = []
-        RELAY_HELD.clear()
+        taken, kept = [], relay_held(t)
         for ln in r.stdout.splitlines():
             if ln.startswith("#FILE "):
                 taken.append(ln[6:].strip())
@@ -879,6 +893,7 @@ def relay(targets):
             except Exception as x:   # one op failing (an agent gone) must not stop the rest
                 said = f"failed ({x})"
             print(f"{t}: {said}")
+        relay_held(t, kept)
         push = ("mkdir -p .local/state/relay && cd .local/state/relay && cat > " + me + ".json.tmp && mv " + me + ".json.tmp "
                 + me + ".json" + "".join(" && rm -f " + shlex.quote(f) for f in taken if re.fullmatch(r"[\w.-]+", f)))
         r = subprocess.run(SSH + [t, "sh -c " + shlex.quote(push)], input=json.dumps(relay_here(), ensure_ascii=False), capture_output=True, text=True, timeout=30)

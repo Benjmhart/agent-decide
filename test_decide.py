@@ -941,6 +941,12 @@ except RuntimeError: pass
 d.relay_apply({"op": "rm", "path": ".local/state/decide/a1.json", "id": "c2"}, "desk")
 assert not [f for f in os.listdir(d.DECIDE_DIR) if f.startswith("a1.")] and not d.RELAY_HELD, os.listdir(d.DECIDE_DIR)
 assert d.relay_apply({"op": "claim", "path": ".local/state/decide/a1.json", "id": "../x"}, "desk").startswith("refused")
+# a refusal outlives its round: the prompt taken a round after its claim is refused too, until RELAY_HOLD
+d.RELAY_HELD.update(a1=False, a2=True); d.relay_held("desk", {})
+d.RELAY_HELD.clear(); _k = d.relay_held("desk")
+assert d.RELAY_HELD == {"a1": False} and d.relay_apply({"op": "connect", "via": "fake", "args": ["prompt", "a1", "yes"]}, "desk").startswith("refused")
+d.relay_held("desk", {"a1": _k["a1"] - d.RELAY_HOLD}); d.relay_held("desk")
+assert not d.RELAY_HELD, d.RELAY_HELD
 d.decide_remove("far", ms, "a1", "c1", "claim")   # on the screen machine: the claim goes into the outbox, before the answer
 assert d.relay_ops("far")[-1] == dict(d.relay_ops("far")[-1], op="claim", id="c1"), d.relay_ops("far")[-1]
 # Tab's list: ↓↓ wraps past the end, Enter returns that index, Tab/q returns None and opens nothing
