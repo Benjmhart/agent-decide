@@ -231,6 +231,18 @@ def prompt(scr, label):
     return s.strip()
 
 
+def wrap(text, w, attr=0, ind="", hang=None):
+    """text as (row, attr) rows for a pane w wide, after ind. Each of its lines wraps on its own (lists and headings
+    keep their line breaks), continued under its words: past the line's indent and list mark (- * 1.), or hang
+    columns in when given (an option continues under its label)."""
+    rows = []
+    for line in text.split("\n"):
+        sub = ind + " " * (hang if hang is not None else len(re.match(r"\s*(?:[-*+]\s+|\d+[.)]\s+)?", line)[0]))
+        rows += [(ln[:w - 1], attr) for ln in textwrap.wrap(line, max(20, w - 1), initial_indent=ind,
+                                                            subsequent_indent=sub[:w // 2]) or [ind]]
+    return rows
+
+
 def fit(R, upper, opts, a0, a1, hint, tail, off=0):
     """A card's rows, in R rows: upper (the context), opts (the choices; the chosen one is opts[a0:a1]), hint (the
     keys), tail (status and log), each a list of (text, attr). Fits: all of it, tail in the rows left. Taller: the
@@ -1207,9 +1219,7 @@ def decide_ui(scr, ms, back=0, only=None):
         scr.erase()
         R = h - 1   # the last row stays empty, as curses can't write its last cell
 
-        def wrap(text, attr=0, indent=""):
-            return [((indent + ln)[:w - 1], attr) for ln in textwrap.wrap(text, max(20, w - 1 - len(indent))) or [""]]
-        upper = [ln for t, a in head for ln in wrap(t, a)] + wrap("") + [ln for t in body for ln in wrap(t)] + wrap("")
+        upper = [ln for t, a in head for ln in wrap(t, w, a)] + wrap("", w) + [ln for t in body for ln in wrap(t, w)] + wrap("", w)
         opts, a0, a1 = [], 0, 0
         for i, (kind, v) in enumerate(items):
             on = curses.A_REVERSE if i == sel else 0
@@ -1217,15 +1227,16 @@ def decide_ui(scr, ms, back=0, only=None):
             if kind == "opt":
                 n, o = v
                 box = ("[x] " if n in ticks else "[ ] ") if multi else ""
-                opts += wrap(f"{'❯' if i == sel else ' '} {'★' if o.get('recommended') else ' '} {box}{o['label']}", on)
+                opts += wrap(f"{'❯' if i == sel else ' '} {'★' if o.get('recommended') else ' '} {box}{o['label']}", w, on,
+                             hang=4 + len(box))
                 if o.get("description"):
-                    opts += wrap(o["description"], curses.A_DIM, "       ")
+                    opts += wrap(o["description"], w, curses.A_DIM, "       ")
             else:
-                opts += wrap(f"{'❯' if i == sel else ' '}   {v}", on)
+                opts += wrap(f"{'❯' if i == sel else ' '}   {v}", w, on, hang=4)
             a1 = len(opts) if i == sel else a1
         hint = wrap(("Enter choose · ↑/↓ move" + (" · space tick" if multi else "") + " · o open the agent's chat · s skip · "
                      + ("b stage here · e stage on… · " if any(k == "stage_here" for k, _ in items) else "")
-                     if items else "") + "Tab list all · p back · q quit", curses.A_DIM)
+                     if items else "") + "Tab list all · p back · q quit", w, curses.A_DIM)
         st, lg = status()
         k = max(0, R - len(upper) - len(opts) - 1 - len(hint))   # the status lines first, then as much of the log as fits
         tail = [(ln[:w - 1], curses.A_DIM) for ln in (st + (lg[-(k - len(st)):] if k > len(st) else []))[:k]]

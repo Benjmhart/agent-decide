@@ -13,6 +13,12 @@ PANE = os.path.join(tempfile.mkdtemp(), "herdr")
 shutil.copy("/bin/sh", PANE)
 PANE = [PANE, "-c", '"$@"; e=$?; exit $e', "sh"]
 
+# wrap: each line of the text on its own (lists, headings kept), continued under its words or hang columns in
+assert [r for r, _ in d.wrap("# Head\n- one two three four five six seven eight nine", 30)] == \
+    ["# Head", "- one two three four five six", "  seven eight nine"], d.wrap("# Head\n- one two", 30)
+assert [r for r, _ in d.wrap("> * label that wraps under it", 21, hang=4)] == ["> * label that wraps", "    under it"]
+assert d.wrap("", 40, 1, "  ") == [("  ", 1)]
+
 # the registry: connectors found on PATH, herdr first; machines from the machines file, this machine left out
 assert d.connectors()[:3] == ["herdr", "bench", "tmux"], d.connectors()
 os.makedirs(os.path.join(os.environ["XDG_CONFIG_HOME"], "decide"))
