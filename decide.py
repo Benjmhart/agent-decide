@@ -563,27 +563,28 @@ def decide_ask(text):
         lost = [q.get("question") for q in json.load(open(decide_file(pane), encoding="utf-8")).get("questions", [])
                 if q.get("question") not in asked]
     decide_write(d, pane, "ask", via)
-    if lost:   # one card per pane: what the old one asked and this one doesn't is gone unless the agent asks it again
-        return ("decide ask: written, REPLACING your earlier card, whose questions this one leaves out:\n"
-                + "".join(f"  - {q}\n" for q in lost)
-                + "If they are still open, ask again with them and these on one card.")
     if any(q.get("recommend") for q in d["questions"]) and not later(d):
-        return ("decide ask: grill round written. Keep it out of your chat: say in one line that the round is in decide "
-                "(how many questions, on what) and end your turn. Their answers arrive as one prompt, in their own words "
-                "(\"yes\" names your recommendation). Write what is settled into your brief file, then ask the next round "
-                "the same way (decide waits 3 minutes for it), until nothing is open; the last round (\"last\": true) asks them to confirm "
-                "the brief. If they answer in your chat instead, run `decide done`.")
-    if d.get("default"):
-        return (f"decide ask: written, with your default at {d['default']['at']}. Write the question out in full in your "
-                "reply (and that you go with your recommendation unless they answer by then), then carry on now on "
-                "your recommendation: it is your stated plan. At that time decide prompts you that the default was "
-                "taken. If they answer otherwise first, their answer arrives as a prompt: undo as you said.")
-    if later(d):
-        return (f"decide ask: written; the user sees it from {d['from']} (hidden until then). Say so in your reply, "
-                "with the question in full, and end your turn. Their answer arrives as a prompt; `decide done` withdraws it.")
-    return ("decide ask: written. Now write the same question out in full in your reply (context, options with their "
-            "tradeoffs, your recommendation) so the user can answer in your chat, and end your turn. Their answer "
-            "arrives as a prompt. If they answer in the chat, or the question no longer matters, run `decide done`.")
+        msg = ("decide ask: grill round written. Keep it out of your chat: say in one line that the round is in decide "
+               "(how many questions, on what) and end your turn. Their answers arrive as one prompt, in their own words "
+               "(\"yes\" names your recommendation). Write what is settled into your brief file, then ask the next round "
+               "the same way (decide waits 3 minutes for it), until nothing is open; the last round (\"last\": true) asks them to confirm "
+               "the brief. If they answer in your chat instead, run `decide done`.")
+    elif d.get("default"):
+        msg = (f"decide ask: written, with your default at {d['default']['at']}. Write the question out in full in your "
+               "reply (and that you go with your recommendation unless they answer by then), then carry on now on "
+               "your recommendation: it is your stated plan. At that time decide prompts you that the default was "
+               "taken. If they answer otherwise first, their answer arrives as a prompt: undo as you said.")
+    elif later(d):
+        msg = (f"decide ask: written; the user sees it from {d['from']} (hidden until then). Say so in your reply, "
+               "with the question in full, and end your turn. Their answer arrives as a prompt; `decide done` withdraws it.")
+    else:
+        msg = ("decide ask: written. Now write the same question out in full in your reply (context, options with their "
+               "tradeoffs, your recommendation) so the user can answer in your chat, and end your turn. Their answer "
+               "arrives as a prompt. If they answer in the chat, or the question no longer matters, run `decide done`.")
+    if lost:   # one card per pane: what the old one asked and this one doesn't is gone unless the agent asks it again
+        msg += ("\nIt is REPLACING your earlier card, whose questions this one leaves out:\n" + "".join(f"  - {q}\n" for q in lost)
+                + "If they are still open, ask again with them and these on one card.")
+    return msg
 
 
 def decide_hook(when):

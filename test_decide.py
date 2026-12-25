@@ -122,7 +122,7 @@ assert r.returncode == 0 and w["source"] == "ask" and w["agent"]["pane"] == "w2:
 # a second card replaces the first: the agent hears which of its questions are gone, and nothing when it asks them again
 _other = dict(good, questions=[dict(good["questions"][0], question="Something else entirely?")])
 r = subprocess.run(PANE + [sys.executable, "decide.py", "ask"], input=json.dumps(_other), capture_output=True, text=True, env=env)
-assert "REPLACING" in r.stdout and good["questions"][0]["question"] in r.stdout, r
+assert "REPLACING" in r.stdout and good["questions"][0]["question"] in r.stdout and "end your turn" in r.stdout, r
 r = subprocess.run(PANE + [sys.executable, "decide.py", "ask"], input=json.dumps(_other), capture_output=True, text=True, env=env)
 assert "REPLACING" not in r.stdout, r
 r = subprocess.run(PANE + [sys.executable, "decide.py", "ask"], input='{"task": {}}', capture_output=True, text=True, env=env)
