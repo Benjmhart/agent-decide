@@ -995,6 +995,25 @@ if d.curses:
     d.decide_ui(Slow(["enter", "o", "enter", "q"]), {"": ("h", None)})
     d.decide_pending, d.jump, d.decide_send = old
     assert sent == [[("pick", 1), ("pick", 1)]], sent
+    # a card taller than the pane (micro's 31 rows): its options and key hints stay on screen, its context scrolls
+    class Short(Slow):
+        def getmaxyx(s): return (31, 80)
+        def erase(s): s.rows = {}
+        def addstr(s, y, x, t, *a): s.rows[y] = t
+        def refresh(s): s.frames = getattr(s, "frames", []) + [dict(s.rows)]
+    tall = card("T")
+    tall[1]["context"] = " ".join(f"Sentence {i} of a long context that wraps across the pane." for i in range(60))
+    sent, old = [], (d.decide_pending, d.decide_send)
+    d.decide_pending, d.decide_send = (lambda ms, asked: [tall]), (lambda a, c, answers, ms: sent.append(answers) or "sent")
+    sc = Short(["pgdn", "down", "enter", "q"])
+    d.decide_ui(sc, {"": ("h", None)})
+    d.decide_pending, d.decide_send = old
+    shown = [f for f in sc.frames if any("Sentence" in t for t in f.values())]
+    first, later = shown[0], shown[-1]
+    assert max(first) < 30 and any("x" == t.strip(" ❯★") for t in first.values()) and any(t.strip(" ❯★") == "y" for t in first.values()), first
+    assert "Enter choose" in "".join(first.values()) and "PgUp/PgDn" in "".join(first.values()), first
+    assert "Sentence 0 " in "".join(first.values()) and "Sentence 0 " not in "".join(later.values()), later   # PgDn scrolled it
+    assert sent == [[("pick", 2)]], sent
     # b / e stage what a card is about: its page opened on the machine chosen (e), else its agent asked (b, here)
     import tabs as T_
     opened, asked, old = [], [], (d.decide_pending, d.submit, T_.open_link)

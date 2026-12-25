@@ -176,7 +176,11 @@ def key(scr, paste=False):
             pass
         finally:
             scr.timeout(1000)   # back to decide's 1 s redraw, never blocking
+        if seq in ("[5~", "[6~"):
+            return "pgup" if seq == "[5~" else "pgdn"
         return ARROWS.get(seq[-1:], "esc") if seq[:1] in ("[", "O") else "esc"
+    if c in (curses.KEY_PPAGE, curses.KEY_NPAGE):
+        return "pgup" if c == curses.KEY_PPAGE else "pgdn"
     return c
 
 
@@ -1163,46 +1167,62 @@ def decide_ui(scr, ms, back=0, only=None):
                       for t, a in S["restating"].values()]
             return lines, list(log)
 
-    def show(head, body, items, sel, ticks, multi):
+    def show(head, body, items, sel, ticks, multi, off=0):
+        """Draw the card; the context's scroll offset, kept in bounds. A card taller than the pane keeps its key hints
+        on the last row and its options above them (scrolled to the chosen one if they don't all fit), and scrolls
+        the context in the rows left (PgUp/PgDn, [ ])."""
         h, w = scr.getmaxyx()
         scr.erase()
-        y = 0
+        R = h - 1   # the last row stays empty, as curses can't write its last cell
 
-        def put(text, attr=0, indent=""):
-            nonlocal y
-            for ln in textwrap.wrap(text, max(20, w - 1 - len(indent))) or [""]:
-                if y < h - 1:
-                    scr.addstr(y, 0, (indent + ln)[:w - 1], attr)
-                    y += 1
-        for text, attr in head:
-            put(text, attr)
-        put("")
-        for text in body:
-            put(text)
-        put("")
+        def wrap(text, attr=0, indent=""):
+            return [((indent + ln)[:w - 1], attr) for ln in textwrap.wrap(text, max(20, w - 1 - len(indent))) or [""]]
+        upper = [ln for t, a in head for ln in wrap(t, a)] + wrap("") + [ln for t in body for ln in wrap(t)] + wrap("")
+        opts, a0, a1 = [], 0, 0
         for i, (kind, v) in enumerate(items):
             on = curses.A_REVERSE if i == sel else 0
+            a0 = len(opts) if i == sel else a0
             if kind == "opt":
                 n, o = v
                 box = ("[x] " if n in ticks else "[ ] ") if multi else ""
-                put(f"{'❯' if i == sel else ' '} {'★' if o.get('recommended') else ' '} {box}{o['label']}", on)
+                opts += wrap(f"{'❯' if i == sel else ' '} {'★' if o.get('recommended') else ' '} {box}{o['label']}", on)
                 if o.get("description"):
-                    put(o["description"], curses.A_DIM, "       ")
+                    opts += wrap(o["description"], curses.A_DIM, "       ")
             else:
-                put(f"{'❯' if i == sel else ' '}   {v}", on)
-        put("")
-        put(("Enter choose · ↑/↓ move" + (" · space tick" if multi else "") + " · o open the agent's chat · s skip · "
-             + ("b stage here · e stage on… · " if any(k == "stage_here" for k, _ in items) else "")
-             if items else "") + "Tab list all · p back · q quit", curses.A_DIM)
+                opts += wrap(f"{'❯' if i == sel else ' '}   {v}", on)
+            a1 = len(opts) if i == sel else a1
+        hint = wrap(("Enter choose · ↑/↓ move" + (" · space tick" if multi else "") + " · o open the agent's chat · s skip · "
+                     + ("b stage here · e stage on… · " if any(k == "stage_here" for k, _ in items) else "")
+                     if items else "") + "Tab list all · p back · q quit", curses.A_DIM)
         st, lg = status()
-        for ln in st + lg[-max(0, h - y - 1 - len(st)):]:
-            put(ln, curses.A_DIM)
+        if len(upper) + len(opts) + 1 + len(hint) <= R:   # it fits: as it always was, the log in the rows left
+            rows = upper + opts + wrap("") + hint
+            k = R - len(rows)   # the status lines first, then as much of the log as fits
+            rows += [(ln[:w - 1], curses.A_DIM) for ln in (st + (lg[-(k - len(st)):] if k > len(st) else []))[:k]]
+            off = 0
+        else:
+            hint = hint[-max(1, R // 3):]
+            space = R - len(hint)
+            n = min(len(opts), max(space - 4, a1 - a0, 1))   # the options, leaving the context 4 rows if they can
+            first = max(0, min(a0, a1 - n, len(opts) - n))
+            room = space - n - 1   # the context's rows, less the scroll line
+            if room > 0:
+                off = max(0, min(off, len(upper) - room))
+                left = len(upper) - off - room
+                rows = upper[off:off + room] + [(f"{'↑' if off else ' '}{'↓' if left > 0 else ' '} "
+                                                 f"{off + max(0, left)} more lines · PgUp/PgDn or [ ] scroll", curses.A_BOLD)]
+            else:
+                rows, off = [], 0
+            rows += opts[first:first + n] + hint
+        for y, (ln, attr) in enumerate(rows[:R]):
+            scr.addstr(y, 0, ln, attr)
         scr.refresh()
+        return off
 
     def ask(head, body, items, multi=False, ticks=None, cid=None):
         """The chosen item's (kind, value), with the ticks for "done"; None to quit; ("gone", None) when a newer poll
         no longer has this card (the agent withdrew it with `decide done`, or it was answered in the chat)."""
-        sel, ticks = 0, set(ticks or ())
+        sel, ticks, off = 0, set(ticks or ()), 0
         with lock:
             n0 = S["polls"]
         while True:
@@ -1210,12 +1230,14 @@ def decide_ui(scr, ms, back=0, only=None):
                 if cid and S["polls"] > n0 + 1 and all(ident(*c) != cid for c in S["cards"]):
                     return ("gone", None)
             more = len(nxt())
-            show([(head[0][0] + (f"   ({more} more)" if more else ""), head[0][1])] + head[1:], body, items, sel, ticks, multi)
+            off = show([(head[0][0] + (f"   ({more} more)" if more else ""), head[0][1])] + head[1:], body, items, sel, ticks, multi, off)
             c = key(scr)
             if c is None:
                 continue
             kind, v = items[sel]
-            if c in ("up", "k"):
+            if c in ("pgup", "pgdn", "[", "]"):   # the context of a card taller than the pane
+                off += (scr.getmaxyx()[0] // 2) * (-1 if c in ("pgup", "[") else 1)
+            elif c in ("up", "k"):
                 sel = (sel - 1) % len(items)
             elif c in ("down", "j"):
                 sel = (sel + 1) % len(items)
