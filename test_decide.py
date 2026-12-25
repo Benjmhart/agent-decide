@@ -922,6 +922,21 @@ open(_ab, "w").write('{"id": "ab", "check": "true", "check_cwd": "/"}')
 d.relay_apply({"op": "write", "path": ".local/state/errands/ab.json", "content": '{"id": "ab", "what": "x", "check": "rm -rf ~"}'}, "desk")
 assert (lambda j: (j["check"], j["check_cwd"], j["what"]))(json.load(open(_ab))) == ("true", "/", "x")
 os.remove(_ab)
+# a relayed answer claims its card here first: answered here meanwhile (or its default taken), its prompt is refused
+_c1 = os.path.join(d.DECIDE_DIR, "a1.json")
+open(_c1, "w").write('{"id": "c2"}')
+assert d.relay_apply({"op": "claim", "path": ".local/state/decide/a1.json", "id": "c1"}, "desk").startswith("not claimed")
+assert d.relay_apply({"op": "connect", "via": "fake", "args": ["prompt", "a1", "yes"]}, "desk").startswith("refused"), "double answer"
+assert d.relay_apply({"op": "rm", "path": ".local/state/decide/a1.json", "id": "c1"}, "desk") and os.path.exists(_c1)   # c2 stays
+assert d.relay_apply({"op": "claim", "path": ".local/state/decide/a1.json", "id": "c2"}, "desk").startswith("claimed") and not os.path.exists(_c1)
+try:   # claimed: it goes on to the agent (the fake connector refuses prompts, so it fails there, past the guard)
+    d.relay_apply({"op": "connect", "via": "fake", "args": ["prompt", "a1", "yes"]}, "desk"); raise AssertionError("not sent")
+except RuntimeError: pass
+d.relay_apply({"op": "rm", "path": ".local/state/decide/a1.json", "id": "c2"}, "desk")
+assert not [f for f in os.listdir(d.DECIDE_DIR) if f.startswith("a1.")] and not d.RELAY_HELD, os.listdir(d.DECIDE_DIR)
+assert d.relay_apply({"op": "claim", "path": ".local/state/decide/a1.json", "id": "../x"}, "desk").startswith("refused")
+d.decide_remove("far", ms, "a1", "c1", "claim")   # on the screen machine: the claim goes into the outbox, before the answer
+assert d.relay_ops("far")[-1] == dict(d.relay_ops("far")[-1], op="claim", id="c1"), d.relay_ops("far")[-1]
 # Tab's list: ↓↓ wraps past the end, Enter returns that index, Tab/q returns None and opens nothing
 if d.curses:
     class Scr:

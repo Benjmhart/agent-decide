@@ -683,6 +683,10 @@ def decide_stop(stdin):
 RELAY_DIR = os.path.join(STATE_ROOT, "relay")
 RELAY_FRESH = 600   # s: an older snapshot means the relay stopped: its machine is not shown
 RELAY_VERBS = ("prompt", "keys", "text")
+# a card claimed by an answer from TARGET, by pane ("w1_p1"): False when it was no longer there to claim (answered
+# here, its default taken, a new card), so that answer's keys and prompt are refused; one relay round's worth
+# ponytail: per round: an outbox taken between an answer's claim and its prompt sends that prompt unguarded
+RELAY_HELD = {}
 
 
 def relayed(m, ms):
@@ -739,6 +743,8 @@ def relay_apply(op, src):
             return f"refused: {str(args)[:60]}"
         if args[1] not in {a["pane_id"] for a in agents_on("", {"": (HOST, None)}, via)}:
             return f"refused: {args[1]} is no agent here"
+        if RELAY_HELD.get(args[1].replace(":", "_")) is False:
+            return f"refused: {args[1]}'s question was answered here or went first"
         if args[0] == "prompt":
             args = [args[0], args[1], args[2] + f"\n(relayed from {src})"]   # its [decide]/[errands] prefix stays first
         connect("", {}, via, *args, timeout=20)
@@ -746,10 +752,20 @@ def relay_apply(op, src):
     p = op.get("path")
     if not isinstance(p, str):
         return "refused: no path"
+    card = re.fullmatch(r"\.local/state/decide/([\w.-]+)\.json", p)
+    cid = op.get("id") if isinstance(op.get("id"), str) and re.fullmatch(r"[\w-]{1,64}", op["id"]) else None   # it names a file
+    if k == "claim" and card and cid:   # as a local answer claims it: the same rename
+        ok = subprocess.run([sys.executable, "-c", CLAIM, "claim", state(p), cid], capture_output=True, timeout=15).returncode == 0
+        RELAY_HELD[card[1]] = ok
+        return f"claimed {p}" if ok else f"not claimed {p}: answered here or gone"
     if k == "rm" and re.fullmatch(r"\.local/state/(decide|errands)/[\w.-]+\.json", p):
         with contextlib.suppress(OSError, ValueError):   # a card's rm names its id: the agent's next card stays
             if not op.get("id") or json.load(open(state(p), encoding="utf-8")).get("id") == op["id"]:
                 os.remove(state(p))
+        if card and cid:   # the end of its claim, if it had one
+            with contextlib.suppress(OSError):
+                os.remove(state(p) + "." + cid)
+            RELAY_HELD.pop(card[1], None)
         return f"removed {p}"
     if k == "write" and re.fullmatch(r"\.local/state/errands/\w+\.json", p):
         try:
@@ -802,6 +818,7 @@ def relay(targets):
             print(f"{t}: unreachable ({r.stderr.strip()[:120]})")
             continue
         taken = []
+        RELAY_HELD.clear()
         for ln in r.stdout.splitlines():
             if ln.startswith("#FILE "):
                 taken.append(ln[6:].strip())
@@ -891,9 +908,9 @@ CLAIM = ("import json, os, sys\nhow, p, i = sys.argv[1:4]\nc = p + '.' + i\n"
 def decide_remove(m, ms, pane, cid, how="done"):
     """Claim ("claim"), give back ("back") or remove ("done") pane's card cid on machine m. True once claimed."""
     rel = ".local/state/decide/" + pane.replace(":", "_") + ".json"
-    if relayed(m, ms):   # its machine applies the rm later, only while the file still holds cid
-        if how == "done":
-            relay_op(m, {"op": "rm", "path": rel, "id": cid})
+    if relayed(m, ms):   # its machine claims the card and removes it later, only while the file still holds cid
+        if how in ("claim", "done"):
+            relay_op(m, {"op": "rm" if how == "done" else "claim", "path": rel, "id": cid})
         return True
     cmd = ["python3", "-c", CLAIM, how, rel, str(cid)]
     if m:
