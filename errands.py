@@ -58,6 +58,9 @@ from decide import write_durable, relayed, relay_bundle, relay_op, browse, remem
 DIR = os.path.join(STATE_ROOT, "errands")
 WEB = re.compile(r"\b(admin|console|dashboard|web ?app|website|portal|spreadsheet|(?<!-)sheet|settings page|account page|web page)\b", re.I)
 URL = re.compile(r"https?://|\b\d+\.\d+\.\d+\.\d+\b|\b[\w-]+\.(com|org|net|io|dev|app|city|ai|co)\b")
+# where a link is that the errand can't give ("the link in the email we sent you")
+WHERE = re.compile(r"\b(in|from) (the|your|our|my|that|this|their) (\w+ )?(e-?mail|mail|message|inbox|text|sms|chat|dm|"
+                   r"notification|invite|invitation|letter)s?\b", re.I)
 # The agent steers the page; the person only signs in and approves. On a page, work an agent can do once they are
 # signed in (read, note, copy, compare, fill, create) with nothing only they can give (a sign-in, a payment, an
 # approval, their own words or judgment, a device in their hands, a script they run). English heuristics: a wording
@@ -758,7 +761,8 @@ def add(args, old=None):
                '("story 4.2 deploys once the key is enrolled"), shown on the card')
     if ELIDED.search(what):
         refuse('errands add: "> ... >" leaves out steps: write every click, as they will see it')
-    if not ls and not URL.search(what) and (m := re.search(r"\b(open (the )?link|the link|open it)\b", what, re.I)):
+    if not ls and not URL.search(what) and (m := re.search(r"\b(open (the )?link|the link|open it)\b", what, re.I)) \
+            and not WHERE.search(what):   # "the link in the email we sent you" says where it is
         refuse(f'errands add: "{m.group(0)}" but no link: --link URL (or the URL in the text), or say what to open')
     if not (ls or no_page or what.startswith("Look at the tab") or URL.search(what)) and WEB.search(what + " " + why):
         refuse("errands add: it happens on a web page but gives no address: --link URL (or the URL in the text). "

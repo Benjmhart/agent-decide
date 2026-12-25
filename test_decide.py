@@ -329,6 +329,7 @@ try:
     assert "doesn't exist" not in _refused(_h + ["say ops next when ready"])
     assert "but no link" in _refused(_h + ["open the link and approve"])
     assert "but no link" not in _refused(_h + ["open the link https://example.com/x and approve"])
+    assert "but no link" not in _refused(_h + ["--no-page", "click the link in the email we sent you"])
     for _f in set(os.listdir(e.DIR)) - _before:   # the ones that passed were filed: gone again
         os.remove(os.path.join(e.DIR, _f))
     assert "nearly the same" in _refused(["--done-if", "ok", "--why", "t", "--at", "laptop", "run", os.path.join(SD, "a.sh") + "!"])
