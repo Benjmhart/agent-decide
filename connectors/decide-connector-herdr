@@ -17,7 +17,7 @@ The connector interface (any executable named decide-connector-NAME on PATH; JSO
 decide runs every command but jump on the agent's own machine (over ssh for another), so a connector only ever
 acts locally. Standard library only.
 """
-import glob, json, os, shutil, subprocess, sys, tempfile, time
+import glob, json, os, re, shutil, subprocess, sys, tempfile, time
 
 HERDR = os.environ.get("HERDR_BIN_PATH") or "herdr"
 
@@ -41,14 +41,43 @@ def herdr(*args, timeout=5):
     return r.stdout
 
 
-def boxed(pane):
-    """Text typed in a Claude agent's box and not sent: herdr's agent prompt left it there (Enter was a newline)."""
+def box(pane):
+    """The text in a Claude agent's input box, blanks removed (it wraps), or None when the screen can't be read. Dim
+    text is Claude Code's own suggestion, not typed."""
     try:
-        t = herdr("agent", "read", pane, "--source", "visible", timeout=4).splitlines()
+        t = herdr("agent", "read", pane, "--source", "visible", "--format", "ansi", timeout=4)
     except (RuntimeError, OSError, subprocess.TimeoutExpired):
-        return False
+        return None
+    t = [re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", re.sub(r"\x1b\[2m[^\x1b\n]*", "", ln)) for ln in t.splitlines()]
     r = [i for i, ln in enumerate(t) if ln.lstrip().startswith("─")]
-    return len(r) >= 2 and any(ln.strip().removeprefix("❯").strip() for ln in t[r[-2] + 1:r[-1]])
+    return bare("".join(ln.strip().removeprefix("❯") for ln in t[r[-2] + 1:r[-1]])) if len(r) >= 2 else ""
+
+
+def bare(s):
+    return re.sub(r"\s+", "", s)
+
+
+def prompt(pane, text):
+    """Type text and see it leave the box. Where Enter is a newline (alt+enter submits), herdr's own Enter leaves it
+    there, and on a loaded machine an alt+enter can be lost too (2026-12-25: answers unsent for hours), so it is pressed
+    again while the box still holds this text; never sent is a failure, so the caller keeps its card."""
+    end, want = time.monotonic() + 15, bare(text)   # the caller allows 20 s
+    if box(pane) == want:   # an earlier try left it there: send that one, don't type it twice
+        herdr("agent", "send-keys", pane, "alt+enter")
+    else:
+        herdr("agent", "prompt", pane, text, timeout=10)
+    while True:
+        time.sleep(1)
+        b = box(pane)
+        ours = b and (want[:20] in b or want[-20:] in b or "[Pastedtext" in b)
+        if b is not None and not ours:
+            return
+        if time.monotonic() > end:
+            if ours:
+                raise RuntimeError(f"typed into {pane}'s box, but it was not submitted")
+            return   # unreadable screen: unknown, as good as sent (a second copy would be worse)
+        if ours:
+            herdr("agent", "send-keys", pane, "alt+enter")
 
 
 def stalled(sid):
@@ -100,13 +129,7 @@ def main(a):
     elif cmd == "agents":
         print(json.dumps(agents()))
     elif cmd == "prompt" and len(a) == 3:
-        # Where Enter is a newline (alt+enter submits), the text is still in the box a second later: alt+enter sends it
-        herdr("agent", "prompt", a[1], a[2], timeout=10)
-        for _ in range(3):
-            time.sleep(1)
-            if not boxed(a[1]):
-                return
-            herdr("agent", "send-keys", a[1], "alt+enter")
+        prompt(a[1], a[2])
     elif cmd == "keys" and len(a) >= 3:
         for k in a[2:]:
             herdr("pane", "send-keys", a[1], k)

@@ -1173,4 +1173,37 @@ assert CH.stalled("s1") == "You've hit your weekly limit · resets 3pm", CH.stal
 with open(_tr, "a") as fh:
     fh.write(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "back"}]}}) + "\n")
 assert CH.stalled("s1") is None and CH.stalled("nosuch") is None
+# a prompt is seen to leave the box: a lost alt+enter is pressed again, never sent fails, a resend doesn't type it twice
+_P = {}
+def _ph(*a, timeout=5):
+    if a[:2] == ("agent", "read"):
+        if _P["blind"]:
+            raise RuntimeError("busy")
+        return "─────\n\x1b[0m❯ " + (_P["box"] or "\x1b[2mtry a suggestion\x1b[0m") + "\n─────\n"
+    _P["did"].append(a[1])
+    if a[1] == "prompt":
+        _P["box"] += a[3]
+    elif _P["lost"]:
+        _P["lost"] -= 1
+    else:
+        _P["box"] = ""
+    return ""
+def _pt(box, lost, blind=False):
+    _P.update(box=box, lost=lost, blind=blind, did=[], t=0)
+    try:
+        CH.prompt("w1:p1", "[decide] The user's\nanswer: yes")
+    except RuntimeError as e:
+        return str(e)
+_hs, _tm = CH.herdr, CH.time
+class _T:
+    monotonic = staticmethod(lambda: _P["t"])
+    sleep = staticmethod(lambda n: _P.update(t=_P["t"] + n))
+try:
+    CH.herdr, CH.time = _ph, _T
+    assert _pt("", 2) is None and _P["did"] == ["prompt"] + ["send-keys"] * 3 and not _P["box"], _P
+    assert "not submitted" in _pt("", 99)
+    assert _pt("[decide] The user's answer:\n yes", 0) is None and _P["did"] == ["send-keys"], _P
+    assert _pt("", 0, blind=True) is None and _P["did"] == ["prompt"], _P
+finally:
+    CH.herdr, CH.time = _hs, _tm
 print("ok")
