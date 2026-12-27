@@ -145,7 +145,8 @@ def state(save=True):
             st = []
         bs = {b: (p, s) for b, p, s in browsers()}
         live = {b: pages(p) for b, (p, s) in bs.items()}
-        sync(st, live, time.time())
+        # a browser without its sentinel shows some other profile's tabs (or none yet): ours are not closed, only unseen
+        sync(st, {b: ps for b, ps in live.items() if not problem(b, *bs[b], ps)}, time.time())
         yield bs, live, st
         if save:
             with open(FILE + ".tmp", "w", encoding="utf-8") as fh:
@@ -220,6 +221,17 @@ def new_tab(b, bs, live, st, url, owner, task=None, purpose=None):
         p = json.loads(cdp(bs[b][0], q))
     claim(st, b, dict(p, title=p.get("title", ""), url=p.get("url") or url), owner, task, purpose)
     return p["id"]
+
+
+def shut(port, tid):
+    """Close a tab; False when the browser didn't answer (the tab may still be open). An HTTP error: gone already."""
+    try:
+        cdp(port, "/json/close/" + tid)
+    except urllib.error.HTTPError:
+        pass
+    except OSError:
+        return False
+    return True
 
 
 def point_js():
@@ -367,9 +379,9 @@ def open_link(link, owner, task, on=None):
         arg = json.dumps({"link": link, "owner": owner, "task": task})
         try:
             r = subprocess.run(SSH + [ms[on][1], 'PATH="$HOME/.local/bin:$PATH" tabs open-link ' + shlex.quote(arg)],
-                               capture_output=True, text=True, timeout=45, stdin=subprocess.DEVNULL)
-        except subprocess.TimeoutExpired:
-            return f"on {on}: no answer in 45 s"
+                               capture_output=True, text=True, timeout=90, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:   # there: up to 15 s to load, 30 s of js, 15 s of marks
+            return f"on {on}: no answer in 90 s"
         return f"on {on}: " + (r.stdout.strip() or r.stderr.strip() or f"tabs open-link failed ({r.returncode})")
     with state() as (bs, live, st):
         b = link.get("browser") or next(iter(bs))
@@ -382,9 +394,13 @@ def open_link(link, owner, task, on=None):
         tid = e["id"] if e else new_tab(b, bs, live, st, link["url"], owner, task, "link")
         if not e:
             entry(st, b, {"id": tid})["link"] = link["url"]
-        port = bs[b][0]
-        cdp(port, "/json/activate/" + tid)
-    said = f"{'brought back' if e else 'opened'} {link['url']} in {b}"
+        else:
+            e["touched"] = time.time()
+        port, said = bs[b][0], f"{'brought back' if e else 'opened'} {link['url']} in {b}"
+        try:   # a failure here must not lose the new tab's owner
+            cdp(port, "/json/activate/" + tid)
+        except OSError as x:
+            said += f"; not brought to the front ({x})"
     if link.get("js"):   # the agent's code first (a form filled), so the marks point at the page as filled
         end = time.time() + 15
         while time.time() < end:
@@ -496,11 +512,13 @@ SIGNIN = re.compile(r"log-?in|sign-?in|sign_?on|/auth\b|/oauth|/sso\b|/saml|2fa|
 
 def wait(arg, browser, until, minutes):
     """tabs wait: poll the tab (no lock held) until the human is through; see the docstring."""
-    with state(save=False) as (bs, live, st):
+    with state() as (bs, live, st):
         b, p = find(arg, live, browser)
-        e = owned(st, b, p)
-        port, tid, base = bs[b][0], p["id"], p["url"].split("#")[0]
-        eid = (e.get("look") or {}).get("errand")
+        look = owned(st, b, p).get("look") or {}
+        port, tid = bs[b][0], p["id"]
+        # the page the first wait began on: a wait run again after its time ran out sees what the human did in between
+        base = look.setdefault("base", p["url"].split("#")[0])
+        eid = look.get("errand")
     path = eid and os.path.join(errands.DIR, eid + ".json")
     end, held = time.time() + 60 * minutes, []
     while time.time() < end:
@@ -520,7 +538,7 @@ def wait(arg, browser, until, minutes):
         held = held + [url] if ok and (not held or held[-1] == url) else [url] if ok else []
         if len(held) >= 3:   # the same page for 3 polls (~4 s): through, not a flicker
             if path:
-                with contextlib.suppress(OSError):
+                with contextlib.suppress(OSError, ValueError):
                     e_ = json.load(open(path, encoding="utf-8"))
                     os.remove(path)
                     errands.remember("errands", {"errand": e_, "closed": "done", "by": "tabs wait"})
@@ -563,13 +581,16 @@ def sweep(dry, days):
                 continue   # unreachable, not the browser it should be, or its label tab: leave it alone
             if e.get("asked_at") and e["touched"] > e["asked_at"]:
                 e["asked_at"] = None   # used since we asked: the question is answered
+            if e.get("asked_at") and e.get("gone") and alive(e["owner"], ms):
+                e["asked_at"] = None   # its agent is back (a restart), and was never asked
             name = f"'{short(e['title'], 60)}' in {e['browser']}"
             if e.get("asked_at"):
                 if now - e["asked_at"] >= DAY:
+                    if not dry and not shut(bs[b][0], e["id"]):
+                        print(f"could not close {name} ({who(e)}): the browser did not answer; next sweep")
+                        continue
                     print(f"{'would close' if dry else 'closed'} {name} ({who(e)}): untouched 24 h after the question")
                     if not dry:
-                        with contextlib.suppress(OSError):
-                            cdp(bs[b][0], "/json/close/" + e["id"])
                         forget(st, e)
                 continue
             idle = int((now - e["touched"]) // DAY)
@@ -591,7 +612,8 @@ def sweep(dry, days):
                         continue
                 print(f"{'would ask' if dry else 'asked'} {who(e)} about {name} (idle {idle} days)")
             if not dry:
-                e["asked_at"] = now
+                e.update(asked_at=now, gone=gone)
+
 
 REMIND = ("[tabs] You own no browser tab yet. Before you drive a browser: `tabs check` (is it the right profile?), "
           "then `tabs use --browser NAME --task <your work task> --for <what this tab is for> URL` and work in the tab "
@@ -664,20 +686,23 @@ def main(a):
     if cmd == "close" and len(a) == 1 and task:
         with state() as (bs, live, st):
             i = me()
-            ts = [e for e in st if e.get("task") == task and mine(e, i)]
+            ts, left = [e for e in st if e.get("task") == task and mine(e, i)], 0
             for b in {e["browser"] for e in ts}:
                 guard(b, bs, live)
             for e in ts:
-                with contextlib.suppress(OSError):
-                    cdp(bs[e["browser"]][0], "/json/close/" + e["id"])
+                if not shut(bs[e["browser"]][0], e["id"]):
+                    left += 1
+                    print(f"not closed: '{e['title']}' in {e['browser']} (the browser did not answer)")
+                    continue
                 forget(st, e)
                 print(f"closed '{e['title']}' in {e['browser']}")
-        return print(f"task {task}: {len(ts)} tab(s) closed")
+        print(f"task {task}: {len(ts) - left} tab(s) closed")
+        return sys.exit(f"tabs: {left} still yours; run it again") if left else None
     if cmd == "wait" and len(a) == 2:
         return wait(a[1], browser, until, float(mins))
     if cmd == "front" and len(a) == 2:
         with state(save=False) as (bs, live, st):
-            b, p = find(a[1], live)
+            b, p = find(a[1], live, browser)
         return print(front_tab(b, p["id"], p["url"]))
     if cmd not in ("claim", "look", "keep", "close", "release") or len(a) != (3 if cmd == "look" else 2):
         sys.exit(__doc__)
@@ -709,8 +734,8 @@ def main(a):
         if cmd == "keep":
             e.update(touched=time.time(), asked_at=None)
             return print(f"kept '{p['title']}' in {b}")
-        if cmd == "close":
-            cdp(bs[b][0], "/json/close/" + p["id"])
+        if cmd == "close" and not shut(bs[b][0], p["id"]):
+            sys.exit(f"tabs: not closed, {b} did not answer; the tab is still yours")
         forget(st, e)
         print(f"{'closed' if cmd == 'close' else 'released'} '{p['title']}' in {b}")
 

@@ -25,7 +25,7 @@ Control and format characters are removed from text. The user sees bench text as
 (sandboxed, untrusted)". Answers reach the bench only through `wait`, never typed into its terminal (the bench
 connector, decide-connector-bench, queues them). Standard library only.
 """
-import collections, contextlib, glob, json, os, re, socket, socketserver, sys, threading, time, unicodedata
+import collections, contextlib, glob, json, os, re, select, socket, socketserver, sys, threading, time, unicodedata
 
 HOST = socket.gethostname().split(".")[0]
 STATE = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
@@ -55,7 +55,7 @@ def text(req, key, cap, need=True):
     v = req.get(key, "")
     if not isinstance(v, str):
         raise Refused(f"{key}: a string")
-    v = "".join(c for c in v if c in "\n\t" or unicodedata.category(c) not in ("Cc", "Cf")).strip()
+    v = "".join(c for c in v if c in "\n\t" or unicodedata.category(c) not in ("Cc", "Cf", "Cs")).strip()
     if need and not v:
         raise Refused(f"{key}: empty")
     if len(v) > cap:
@@ -108,16 +108,16 @@ class Bench:
     def answers_file(self, oid):
         return os.path.join(ANSWERS, self.name, oid + ".json")
 
-    def handle(self, line):
-        """One request line -> the reply (a dict)."""
+    def handle(self, line, gone=lambda: False):
+        """One request line -> the reply (a dict). gone(): whether the asker has hung up (wait asks)."""
         try:
             if len(line) > CAP:
                 raise Refused(f"a request is at most {CAP} bytes")
             try:
                 req = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 raise Refused("not JSON") from None
-            if not isinstance(req, dict) or req.get("op") not in OPS:
+            if not isinstance(req, dict) or not isinstance(req.get("op"), str) or req["op"] not in OPS:
                 raise Refused(f"op: one of {', '.join(OPS)}")
             need, may = OPS[req["op"]]
             keys = set(req) - {"op"}
@@ -132,9 +132,11 @@ class Bench:
                 if len(self.times) >= PER_MINUTE:
                     raise Refused(f"at most {PER_MINUTE} requests a minute")
                 self.times.append(now)
-            return dict(getattr(self, "op_" + req["op"])(req), ok=True)
+            return dict(self.op_wait(req, gone) if req["op"] == "wait" else getattr(self, "op_" + req["op"])(req), ok=True)
         except Refused as e:
             return {"ok": False, "error": str(e)}
+        except OSError as e:   # a full disk, a file gone meanwhile: say so, or the bench waits for an answer never asked
+            return {"ok": False, "error": f"the broker could not do it ({e.strerror or type(e).__name__})"}
 
     def room(self):
         if len(self.questions()) + len(self.errands()) >= OPEN:
@@ -167,7 +169,7 @@ class Bench:
         title, why = text(req, "title", 300), text(req, "why", 1000)
         steps, done_if = strings(req, "steps", 20, 500), text(req, "done_if", 500, need=False)
         run = req.get("run")
-        if run is not None and not (isinstance(run, str) and len(run) <= 100 and SCRIPT.match(run) and ".." not in run):
+        if run is not None and not (isinstance(run, str) and len(run) <= 100 and SCRIPT.fullmatch(run) and ".." not in run):
             raise Refused("run: a script's name in the bench's repo (letters, digits, . _ - and /; no .., no leading /)")
         if run:
             steps.append(f"Run `bench {self.name} run {run}`")
@@ -208,16 +210,20 @@ class Bench:
                 + [{"id": k, "kind": "errand", "head": e["what"]} for k, e in self.errands().items()],
                 "answered": sorted(os.path.basename(f)[:-5] for f in glob.glob(os.path.join(ANSWERS, self.name, "*.json")))}
 
-    def op_wait(self, req):
+    def op_wait(self, req, gone):
         oid, t = self.own(req), req.get("timeout", 600)
         if not isinstance(t, (int, float)) or isinstance(t, bool) or not 0 <= t <= WAIT_MAX:
             raise Refused(f"timeout: 0 to {WAIT_MAX} seconds")
         end, f = time.time() + t, self.answers_file(oid)
         while True:
-            with self.lock:
-                got = load(f)
+            if gone():   # the bench gave up on this wait: the answer stays for its next one
+                raise Refused("hung up")
+            with self.lock:   # claimed by a rename first: the connector (another process) may be adding an answer
+                with contextlib.suppress(FileNotFoundError):
+                    os.replace(f, f + ".got")
+                got = load(f + ".got")
                 if got is not None:
-                    os.remove(f)
+                    os.remove(f + ".got")
                     return {"answers": got}
             if time.time() >= end:
                 return {"answers": []}
@@ -239,12 +245,18 @@ class Handler(socketserver.StreamRequestHandler):
                 if len(line) > CAP:   # the rest of it is never read: the connection closes
                     return self.reply({"ok": False, "error": f"a request is at most {CAP} bytes"})
                 if line.strip():
-                    self.reply(b.handle(line))
+                    self.reply(b.handle(line, self.gone))
         except (OSError, socket.timeout):
             pass
         finally:
             with b.lock:
                 b.conns -= 1
+
+    def gone(self):
+        """The other end is closed (one that only stopped sending still reads)."""
+        p = select.poll()
+        p.register(self.connection, 0)   # POLLHUP and POLLERR come unasked
+        return bool(p.poll(0))
 
     def reply(self, d):
         self.wfile.write(json.dumps(d, ensure_ascii=False).encode() + b"\n")

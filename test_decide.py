@@ -737,6 +737,32 @@ try:
     age(-1, asked_at=25, touched=25)
     TABS[0]["title"] = "Mail"   # the label gone (started some other way): the sweep closes nothing there
     assert run("sweep") == "" and len(TABS) == 3
+    # without its sentinel the browser shows another profile's tabs: ours are unseen, not closed, and keep their owners
+    kept, had = TABS[:], owners()
+    TABS[:] = [{"id": "OTHER001", "type": "page", "url": "https://other.example/", "title": "Other"}]
+    run("list"); assert owners() == had, owners()
+    TABS[:] = kept; TABS[0]["title"] = "Profile: WORK browser"
+    # a close the browser didn't answer is no close: the tab keeps its owner
+    zid, _cdp = owners()[-1]["id"], t.cdp
+    st = owners(); st[-1]["task"] = "zz"; json.dump(st, open(t.FILE, "w"))
+    def _dead(port, path, method="GET"):
+        if "/close/" in path: raise TimeoutError("timed out")
+        return _cdp(port, path, method)
+    t.cdp = _dead
+    assert "could not close" in run("sweep") and owners()[-1]["id"] == zid
+    assert "did not answer" in refused("close", zid[:8]) and "still yours" in refused("close", "--task", "zz") and owners()[-1]["id"] == zid
+    t.cdp = _cdp
+    # marked while its agent was away (a restart), the agent back a day later: not closed
+    st = owners(); st[-1]["owner"].update(via="fake", pane="zz"); st[-1].update(asked_at=None); json.dump(st, open(t.FILE, "w"))
+    assert "is gone" in run("sweep")
+    age(-1, asked_at=25, touched=25); st = owners(); st[-1]["owner"]["pane"] = "a1"; json.dump(st, open(t.FILE, "w"))
+    assert run("sweep") == "" and owners()[-1]["id"] == zid and owners()[-1]["asked_at"] is None
+    st = owners(); st[-1]["owner"].update(via="herdr", pane="w5:p1"); json.dump(st, open(t.FILE, "w"))
+    # a wait run again after its time ran out: what the human did in between counts
+    run("look", zid[:8], "sign in", "--why", "t")
+    refused("wait", zid[:8], "--minutes", "0")
+    next(x for x in TABS if x["id"] == zid)["url"] = "https://z.example/home"
+    assert "through" in run("wait", zid[:8], "--minutes", "0.2") and owners()[-1]["look"] is None
     # the plugin's PreToolUse hook: once per session, and only to an agent that owns no tab; never blocks
     def hook(sid, pane):
         r = subprocess.run(PANE + [sys.executable, "tabs.py", "hook"], input=json.dumps({"session_id": sid}),
@@ -1191,6 +1217,23 @@ assert any(x["pane_id"] == pane and x["via"] == "bench" for x in d.agents_on("",
 d.submit("", pane, "[decide] The user's answer: Ship", "bench")
 assert b({"op": "wait", "id": r["id"], "timeout": 0}) == {"ok": True, "answers": []}
 assert a({"op": "wait", "id": r["id"], "timeout": 2}) == {"ok": True, "answers": ["[decide] The user's answer: Ship"]}
+# a bench that hung up on a wait leaves the answer for its next one (the old wait took it, to nobody)
+r2 = a({"op": "ask", "head": "Again?"})
+z = Conn("alpha"); z.f.write(json.dumps({"op": "wait", "id": r2["id"], "timeout": 60}).encode() + b"\n"); z.f.flush()
+time.sleep(0.3); z.f.close(); z.s.close(); time.sleep(0.7)
+d.submit("", f"bench:alpha:{r2['id']}", "yes", "bench"); time.sleep(0.8)
+assert a({"op": "wait", "id": r2["id"], "timeout": 0})["answers"] == ["yes"]
+assert a({"op": "done", "id": r2["id"]})["ok"]
+# one that only stopped sending still gets its answer
+z = Conn("alpha"); z.f.write(json.dumps({"op": "wait", "id": r2["id"], "timeout": 5}).encode() + b"\n"); z.f.flush()
+z.s.shutdown(socket.SHUT_WR); time.sleep(0.3); d.submit("", f"bench:alpha:{r2['id']}", "late", "bench")
+assert json.loads(z.f.readline())["answers"] == ["late"]
+# a script name ending in a newline would run as soon as the user pastes it; odd input gets a reply, not a dropped line
+assert not a({"op": "errand_add", "title": "t", "why": "w", "steps": [], "run": "x.sh\n"})["ok"]
+assert not a({"op": ["ask"]})["ok"] and a(b"[" * 9000)["error"] == "not JSON"
+_w, B.write = B.write, _full
+assert "disk full" in a({"op": "ask", "head": "ok"})["error"] or "OSError" in a({"op": "ask", "head": "ok"})["error"]
+B.write = _w
 # refused: URLs, addresses, paths, a script outside the bench's repo, wrong types, unknown ops, one option
 for bad in ({"op": "ask", "head": "see https://x.test/a"}, {"op": "ask", "head": "go to evil.com"}, {"op": "ask", "head": "ssh 10.0.0.1"},
             {"op": "ask", "head": "ok", "body": "read ~/.ssh/id_ed25519"}, {"op": "ask", "head": "ok", "items": ["cat /etc/shadow", "no"]},
