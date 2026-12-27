@@ -1045,6 +1045,20 @@ if d.curses:
     first, later = shown[0], shown[-1]
     assert "Done" in "".join(first.values()) and "Enter choose" in "".join(first.values()) and max(first) < 30, first
     assert "Sentence 0 " in "".join(first.values()) and "Sentence 0 " not in "".join(later.values()), later
+    # an error of several lines in the log (ssh's stderr) wraps on rows of its own, whole: written raw, its newline drew
+    # over other rows and ended the screen near the bottom (0.38.4 to 0.38.9)
+    _err = "ssh: first line\nPermission denied\n" + "a long reason " * 12 + "THE-END"
+    old, d.jump = (d.decide_pending, d.jump, E2.gather, E2.history, E2.jump), (lambda m, p, via="herdr": _err)
+    d.decide_pending, E2.jump = (lambda ms, asked: [card("A"), card("B")]), d.jump
+    E2.gather, E2.history = (lambda *a, **k: ({"": (d.HOST, None)}, [dict(tall_e, what="short", agent=dict(tall_e["agent"], pane="p1"))], [])), (lambda kind: [])
+    _s1, _s2 = Short(["o", "down", "q"]), Short(["o", "down", "q"])
+    d.decide_ui(_s1, {"": ("h", None)})
+    with contextlib.suppress(SystemExit):
+        E2.tui(_s2)
+    d.decide_pending, d.jump, E2.gather, E2.history, E2.jump = old
+    for _s in (_s1, _s2):
+        assert not any("\n" in t for f in _s.frames for t in f.values()), _s.frames[-1]
+        assert any("Permission denied" in f.values() and any("THE-END" in t for t in f.values()) for f in _s.frames), _s.frames[-1]
     # b / e stage what a card is about: its page opened on the machine chosen (e), else its agent asked (b, here)
     import tabs as T_
     opened, asked, old = [], [], (d.decide_pending, d.submit, T_.open_link)

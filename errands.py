@@ -466,8 +466,8 @@ def tui(scr, here=False, back=0):
         cur = hint
         put("Enter choose · ↑/↓ move · " + ("r reopen · s skip · o open the chat · " if e.get("_closed") else "d ran · s skip · w won't run · " + ("t stale · u unclear · m message · " if e["agent"].get("pane") else "") + "x drop · " + ("o open the chat · " if e["agent"].get("pane") else "") if not e["id"] else "f front · " + ("c copy · " if e.get("copy") else "") + ("l link" + ("s (all)" if len(links_of(e)) > 1 else "") + " · " if links_of(e) and e["at"] == HOST else "") + "d done · s skip · t stale · u unclear · b stage here · e stage on… · m message · x drop · o open the chat · ") + "Tab list all · p back · q quit", curses.A_DIM)
         with lock:
-            lines = ([f"telling {busy[0]} agent(s)…"] if busy[0] else []) + log[-max(1, h):]
-        tail = [(ln[:w - 1], curses.A_DIM) for ln in lines]
+            lines = log[-max(1, h):] + ([f"telling {busy[0]} agent(s)…"] if busy[0] else [])   # fit keeps the last rows
+        tail = [r for ln in lines for r in wrap(ln, w, curses.A_DIM)]
         rows, off = fit(h - 1, upper, opts, a0, a1, hint, tail, off)
         for y, (ln, attr) in enumerate(rows[:h - 1]):
             scr.addstr(y, 0, ln, attr)

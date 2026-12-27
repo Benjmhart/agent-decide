@@ -1257,8 +1257,7 @@ def decide_ui(scr, ms, back=0, only=None):
                      + ("b stage here · e stage on… · " if any(k == "stage_here" for k, _ in items) else "")
                      if items else "") + "Tab list all · p back · q quit", w, curses.A_DIM)
         st, lg = status()
-        k = max(0, R - len(upper) - len(opts) - 1 - len(hint))   # the status lines first, then as much of the log as fits
-        tail = [(ln[:w - 1], curses.A_DIM) for ln in (st + (lg[-(k - len(st)):] if k > len(st) else []))[:k]]
+        tail = [r for ln in lg[-R:] + st for r in wrap(ln, w, curses.A_DIM)]   # fit keeps the last rows: the status, and the newest log above it
         rows, off = fit(R, upper, opts, a0, a1, hint, tail, off)
         for y, (ln, attr) in enumerate(rows[:R]):
             scr.addstr(y, 0, ln, attr)
