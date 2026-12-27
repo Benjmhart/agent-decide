@@ -32,6 +32,11 @@ STATE_ROOT = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/st
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
 MACHINES_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "decide", "machines")
 PREFIX = "decide-connector-"
+# A systemd timer or cron starts `decide expire` and `decide relay` with a bare PATH: the connectors and what they call
+# (herdr) are often in ~/.local/bin, where commands sent over ssh look too. Last, so nothing of the caller's is shadowed
+_bin = os.path.expanduser("~/.local/bin")
+if _bin not in os.environ.get("PATH", "").split(os.pathsep):
+    os.environ["PATH"] = os.pathsep.join([os.environ.get("PATH") or os.defpath, _bin])
 
 
 # --- the registry: machines from a file, agents through connectors (decide needs no particular multiplexer) ---------

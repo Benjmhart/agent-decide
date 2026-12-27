@@ -35,6 +35,13 @@ os.environ["PATH"] = FAKE + os.pathsep + os.environ["PATH"]
 ag = d.agents_on("", {"": (d.HOST, None)}, "fake")
 assert ag == [{"pane_id": "a1", "workspace": "proj", "agent": None, "agent_status": "blocked", "state_change_seq": 3,
                "asked_in_prose": False, "stalled": None, "via": "fake", "machine": "", "host": d.HOST}], ag
+# from a timer's bare PATH too: the connector in ~/.local/bin is found, and what it calls there (2026-12-27: notices failed for hours)
+_h = tempfile.mkdtemp(); _b = os.path.join(_h, ".local", "bin"); os.makedirs(_b)
+for _f, _x in (("decide-connector-fake", "exec fakemux"), ("fakemux", "echo '[{\"id\": \"a1\"}]'")):
+    open(os.path.join(_b, _f), "w").write("#!/bin/sh\n" + _x + "\n"); os.chmod(os.path.join(_b, _f), 0o755)
+_p = subprocess.run([sys.executable, "-c", "import decide as d; print(d.connect('', {}, 'fake', 'agents'), d.connectors(), d.os.environ['PATH'])"],
+                    env={"HOME": _h, "PATH": "/usr/bin:/bin"}, cwd=os.path.dirname(os.path.abspath(d.__file__)), capture_output=True, text=True)
+assert '"a1"' in _p.stdout and "'fake'" in _p.stdout and _p.stdout.strip().endswith("/usr/bin:/bin:" + _b), _p
 import ident
 _iw, ident.whoami = ident.whoami, lambda pid=None: None   # as if not run from a pane (the tests may run in one)
 assert d.whoami() == (None, None)   # no HERDR_PANE_ID, no TMUX_PANE
