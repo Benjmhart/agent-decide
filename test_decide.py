@@ -206,7 +206,12 @@ _ag, d.agents_on = d.agents_on, lambda m, ms, via=None: [{"pane_id": "w9:p9", "a
 _c = d.json.load(open(d.decide_write(dict(_od, default=dict(_df, at=d.from_time("2026-12-18 09:00"))), "w9:p9", "ask", "fake")))
 _told, _late = [], d.datetime.datetime(2026, 12, 18, 10, 0).timestamp()
 d.submit = lambda m, p, text="", via="herdr", ms=None: _told.append((p, text, d.decide_expire(now=_late)))
-assert "sent" in d.decide_send({"machine": "", "pane_id": "w9:p9", "via": "fake"}, _c, d.default_answers(_c), {})
+_rm = d.remember
+def _full(*x): raise OSError("disk full")
+d.remember = _full   # said, not swallowed; and an agent busy before the answer is no sign that it took it
+_out = d.decide_send({"machine": "", "pane_id": "w9:p9", "via": "fake"}, _c, d.default_answers(_c), {})
+d.remember = _rm
+assert "sent (the agent is working" in _out and "took it" not in _out and "not kept in the history: disk full" in _out, _out
 assert len(_told) == 1 and _told[0][2] == [] and not d.glob.glob(d.decide_file("w9:p9") + "*"), _told
 _c2 = d.json.load(open(d.decide_write(_od, "w9:p9", "ask", "fake")))   # round 2 is here before round 1's answer goes
 assert "changed or went" in d.decide_send({"machine": "", "pane_id": "w9:p9", "via": "fake"}, _c, d.default_answers(_c), {})
@@ -1179,6 +1184,8 @@ def _ph(*a, timeout=5):
     if a[:2] == ("agent", "read"):
         if _P["blind"]:
             raise RuntimeError("busy")
+        if _P["t"] < _P["late"]:   # a busy agent on a loaded machine: the paste isn't drawn yet
+            return "─────\n❯ \n─────\n"
         return "─────\n\x1b[0m❯ " + (_P["box"] or "\x1b[2mtry a suggestion\x1b[0m") + "\n─────\n"
     _P["did"].append(a[1])
     if a[1] == "prompt":
@@ -1188,8 +1195,8 @@ def _ph(*a, timeout=5):
     else:
         _P["box"] = ""
     return ""
-def _pt(box, lost, blind=False):
-    _P.update(box=box, lost=lost, blind=blind, did=[], t=0)
+def _pt(box, lost, blind=False, late=0):
+    _P.update(box=box, lost=lost, blind=blind, did=[], t=0, late=late)
     try:
         CH.prompt("w1:p1", "[decide] The user's\nanswer: yes")
     except RuntimeError as e:
@@ -1203,6 +1210,11 @@ try:
     assert _pt("", 2) is None and _P["did"] == ["prompt"] + ["send-keys"] * 3 and not _P["box"], _P
     assert "not submitted" in _pt("", 99)
     assert _pt("[decide] The user's answer:\n yes", 0) is None and _P["did"] == ["send-keys"], _P
+    assert _pt("", 1, late=3) is None and _P["did"] == ["prompt"] + ["send-keys"] * 2 and not _P["box"], _P
+    assert "not submitted" in _pt("", 99, late=3)
+    CH.herdr = lambda *a, timeout=5: "❯ old\n─────\n❯ [decide] yes\n  more\n─────\n tasks\n─────\n 1 shell\n"
+    assert CH.box("w1:p1") == "[decide]yesmore", CH.box("w1:p1")   # a panel with a ruler of its own below the box
+    CH.herdr = _ph
     assert _pt("", 0, blind=True) is None and _P["did"] == ["prompt"], _P
 finally:
     CH.herdr, CH.time = _hs, _tm

@@ -1113,10 +1113,14 @@ def decide_send(a, d, answers, ms):
         decide_remove(m, ms, p, d.get("id"), "back")
         raise
     decide_remove(m, ms, p, d.get("id"))
-    with contextlib.suppress(OSError):
+    try:
         remember("decide", {"agent": a, "card": d, "said": said})
+    except OSError as e:
+        said = [*said, f"(not kept in the history: {e})"]
     if relayed(m, ms):
         return "; ".join(said) + f": queued for {ms[m][0]} (it collects within a minute)"
+    if cur.get("agent_status") == "working":   # it was before too: no sign that it took anything
+        return "; ".join(said) + ": sent (the agent is working; it reads it at its next step)"
     for _ in range(12):
         time.sleep(0.5)
         x = next((x for x in agents_on(m, ms, a["via"]) if x["pane_id"] == p), None)

@@ -50,27 +50,38 @@ def box(pane):
         return None
     t = [re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", re.sub(r"\x1b\[2m[^\x1b\n]*", "", ln)) for ln in t.splitlines()]
     r = [i for i, ln in enumerate(t) if ln.lstrip().startswith("─")]
-    return bare("".join(ln.strip().removeprefix("❯") for ln in t[r[-2] + 1:r[-1]])) if len(r) >= 2 else ""
+    if len(r) < 2:
+        return ""
+    # the box: the last ruler with a ❯ under it, up to the next one (a panel below the box can have rulers of its own)
+    top = next((i for i in reversed(r[:-1]) if t[i + 1].lstrip().startswith("❯")), r[-2])
+    return bare("".join(ln.strip().removeprefix("❯") for ln in t[top + 1:next(i for i in r if i > top)]))
 
 
 def bare(s):
     return re.sub(r"\s+", "", s)
 
 
+CLEAR = 4   # looks, one a second
+
+
 def prompt(pane, text):
     """Type text and see it leave the box. Where Enter is a newline (alt+enter submits), herdr's own Enter leaves it
     there, and on a loaded machine an alt+enter can be lost too (2026-12-25: answers unsent for hours), so it is pressed
-    again while the box still holds this text; never sent is a failure, so the caller keeps its card."""
+    again while the box still holds this text; never sent is a failure, so the caller keeps its card.
+    A box without it counts as sent once the text was seen in it, else only after CLEAR looks: a busy agent on a loaded
+    machine draws a paste late, and the still empty box passed for a sent one (2026-12-26: an answer unsent for hours)."""
     end, want = time.monotonic() + 15, bare(text)   # the caller allows 20 s
     if box(pane) == want:   # an earlier try left it there: send that one, don't type it twice
         herdr("agent", "send-keys", pane, "alt+enter")
     else:
         herdr("agent", "prompt", pane, text, timeout=10)
+    seen = clear = 0
     while True:
         time.sleep(1)
         b = box(pane)
         ours = b and (want[:20] in b or want[-20:] in b or "[Pastedtext" in b)
-        if b is not None and not ours:
+        seen, clear = seen or bool(ours), clear + 1 if b is not None and not ours else 0
+        if clear and (seen or clear >= CLEAR):
             return
         if time.monotonic() > end:
             if ours:
