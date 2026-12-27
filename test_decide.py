@@ -100,6 +100,18 @@ d.decide_files = lambda m, ms: [dict(good, agent={"pane": "a1"}, **{"from": d.fr
 assert d.gather("", {}, set()) == []
 d.decide_files = lambda m, ms: [dict(good, agent={"pane": "a1"}, **{"from": d.from_time("2001-01-01")})]
 assert len(d.gather("", {}, set())) == 1
+# a machine that misses a poll keeps its cards (one vanished while it was being answered, as withdrawn): unreachable, or only
+# its agents' list failed; a question withdrawn still goes
+_one = dict(good, id="q1", agent={"pane": "a1"}); d.LAST.clear()
+d.decide_files = lambda m, ms: [_one]
+_c1 = d.gather("", {}, set()); assert len(_c1) == 1
+d.decide_files = lambda m, ms: None
+assert d.gather("", {}, set()) == _c1 and "can't be reached" in d.decide_send(_c1[0][0] | {"machine": ""}, _one, [], {"": ("h", None)})
+_ao, d.agents_on, d.decide_files = d.agents_on, lambda m, ms, via=None: [], lambda m, ms: [_one]
+assert d.gather("", {}, set()) == _c1 == d.gather("", {}, set())
+d.decide_files = lambda m, ms: []
+assert d.gather("", {}, set()) == []
+d.LAST.clear()
 d.agents_on, d.decide_files = _af, _df
 assert "context" in d.decide_valid(dict(good, context=" "))
 _two = good["questions"] + [dict(good["questions"][0], header="Acme", question="Row 33 Acme: move it to A?")]
@@ -441,6 +453,20 @@ try:
         assert e.overdue(now=_late - 86400) == [] and not _told
         assert "overdue, told" in e.overdue(now=_late)[0] and f"errands edit {x['id']} --by" in _told[0][1]
         assert e.overdue(now=_late) == [] and len(_told) == 1   # once per deadline
+        _p = os.path.join(e.DIR, "0dd1.json")   # closed while its agent is being told: it stays closed
+        with open(_p, "w") as fh:
+            json.dump(dict(y, id="0dd1", by_told=None), fh)
+        _s1, e.submit = e.submit, lambda *a, **k: os.remove(_p)
+        e.overdue(now=_late); e.submit = _s1
+        assert not os.path.exists(_p)
+        # another machine's errand whose ssh fails is not said to be closed
+        _run, e.subprocess.run = e.subprocess.run, lambda *a, **k: subprocess.CompletedProcess(a, 255, "", "no route")
+        try:
+            e.close_one(dict(x, _m="far"), {"far": ("far", "me@far")}, "", True, quiet=True); raise SystemExit("closed?")
+        except RuntimeError as _x:
+            assert "no route" in str(_x)
+        finally:
+            e.subprocess.run = _run
         with contextlib.redirect_stdout(io.StringIO()):
             e.edit([x["id"], "--by", "2099-01-02 20:00"])
         assert len(e.overdue(now=_late)) == 1 and len(_told) == 2
@@ -1019,6 +1045,13 @@ if d.curses:
     d.decide_ui(Slow(["enter", "o", "enter", "q"]), {"": ("h", None)})
     d.decide_pending, d.jump, d.decide_send = old
     assert sent == [[("pick", 1), ("pick", 1)]], sent
+    # an answer that didn't go: what was typed is in the log, and the card comes round again
+    sent, old = [], (d.decide_pending, d.decide_send)
+    d.decide_pending = lambda ms, asked: [card("F")]
+    d.decide_send = lambda a, c, answers, ms: sent.append(answers) or ("h can't be reached now: not sent" if len(sent) == 1 else "sent")
+    log = d.decide_ui(Slow(["enter", "enter"] + [""] * 20 + ["q"]), {"": ("h", None)})
+    d.decide_pending, d.decide_send = old
+    assert len(sent) == 2 and "you said: h: x" in log[0], (sent, log)
     # a card taller than the pane (31 rows): its options and key hints stay on screen, its context scrolls
     class Short(Slow):
         def getmaxyx(s): return (31, 80)
@@ -1052,6 +1085,17 @@ if d.curses:
     first, later = shown[0], shown[-1]
     assert "Done" in "".join(first.values()) and "Enter choose" in "".join(first.values()) and max(first) < 30, first
     assert "Sentence 0 " in "".join(first.values()) and "Sentence 0 " not in "".join(later.values()), later
+    # Esc at done's note: not done after all. Stale, its agent out of reach: the errand stays on the list
+    _er = dict(tall_e, what="short", agent=dict(tall_e["agent"], pane="p1"))
+    def _gone(*a, **k): raise RuntimeError("no such pane")
+    closed, old = [], (E2.gather, E2.history, E2.close_one, E2.submit)
+    E2.gather, E2.history = (lambda *a, **k: ({"": (d.HOST, None)}, [dict(_er)], [])), (lambda kind: [])
+    E2.close_one, E2.submit = (lambda e, *a, **k: closed.append(e["id"]) or "closed"), _gone
+    E2.tui(Slow(["d", "\x1b", "q"]))
+    assert closed == [], closed
+    log = E2.tui(Slow(["t"]))
+    E2.gather, E2.history, E2.close_one, E2.submit = old
+    assert closed == [] and "no such pane" in log[0], (closed, log)
     # an error of several lines in the log (ssh's stderr) wraps on rows of its own, whole: written raw, its newline drew
     # over other rows and ended the screen near the bottom (0.38.4 to 0.38.9)
     _err = "ssh: first line\nPermission denied\n" + "a long reason " * 12 + "THE-END"

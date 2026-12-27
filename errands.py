@@ -228,7 +228,8 @@ def overdue(now=None):
             except (RuntimeError, OSError, subprocess.SubprocessError) as x:
                 out.append(f"errand {e['id']}: overdue, agent not reached ({x}); tried again next run")
                 continue
-            write_durable(f, json.dumps(dict(e, by_told=e["by"]), ensure_ascii=False, indent=1))
+            now_ = json.load(open(f, encoding="utf-8"))   # again: closed or edited while it was told, it stays so
+            write_durable(f, json.dumps(dict(now_, by_told=e["by"]), ensure_ascii=False, indent=1))
             out.append(f"errand {e['id']}: overdue, told {who(e)}")
     return out
 
@@ -255,7 +256,7 @@ def checked():
                 except subprocess.TimeoutExpired:
                     os.killpg(pr.pid, 9)   # sh is not reaped yet, so its group id can't be anyone else's
                     pr.wait()
-            if ok:
+            if ok and os.path.exists(f):   # not closed meanwhile
                 out.append(f"errand {e['id']}: its check passed; " + close_one(
                     dict(e, _m=""), {}, f"its check passed ({e['check']})", True, quiet=True))
     return out
@@ -410,10 +411,12 @@ def tui(scr, here=False, back=0):
 
     def send_back(e, text):
         """Stale or unclear: an errand leaves the list as it goes back, so the person never meets it again before the
-        agent's rewrite; r reopens it. A script stays until its .log."""
+        agent's rewrite; r reopens it. A script stays until its .log. Told first: an agent that can't be reached knows
+        nothing, so its errand stays on the list."""
+        said = tell(e, text)
         if e["id"]:
             close_one(e, ms, "", False, quiet=True, how="sent back")
-        return tell(e, text)
+        return said
 
     def release(e):
         """Stale or unclear: the errands filed --after e show now, marked as waiting on it (sent_back), and are added
@@ -550,11 +553,15 @@ def tui(scr, here=False, back=0):
             S = "_S" if not e["id"] else ""   # a script's texts
             if not e["id"] and k in "dwx":   # a script's outcome: its .log, and its agent told
                 note = "" if k == "x" else prompt(scr, ("How it went" if k == "d" else "Why not") +
-                                                  (", for the agent" if e["agent"].get("pane") else ", for its .log") + " (Enter for none): ")
+                                                  (", for the agent" if e["agent"].get("pane") else ", for its .log") + " (Enter for none, Esc back): ", None)
+                if note is None:
+                    continue   # backed out: still this one
                 kind = {"d": "ran", "w": "skipped", "x": "dropped"}[k]
                 bg(f"{e['script']} {kind}", lambda e=e, note=note, kind=kind: script_done(e, ms, note, kind))
             elif k == "d":
-                note = prompt(scr, "A note for the agent (Enter for none): ")
+                note = prompt(scr, "A note for the agent (Enter for none, Esc back): ", None)
+                if note is None:
+                    continue   # not done: still this errand
                 bg(f"{e['id']} done", lambda e=e, note=note: close_one(e, ms, note, True, quiet=True))
                 e["_closed"], e["_closed_at"] = "done", time.strftime("%Y-%m-%dT%H:%M:%S%z")
             elif k == "t":
@@ -563,7 +570,9 @@ def tui(scr, here=False, back=0):
                 if e["id"]:
                     e["_closed"], e["_closed_at"] = "sent back", time.strftime("%Y-%m-%dT%H:%M:%S%z")
             elif k == "u":
-                note = prompt(scr, "What is missing (Enter to skip): ")
+                note = prompt(scr, "What is missing (Enter to skip, Esc back): ", None)
+                if note is None:
+                    continue
                 dep = release(e)
                 bg(f"{e['id'] or e['script']} unclear", lambda e=e, f=fill, note=note, dep=dep: send_back(e, globals()["UNCLEAR" + S].format(**f, note=(f" The user: {note}" + ("" if note[-1] in ".?!" else ".") if note else "") + dep)))
                 if e["id"]:
@@ -851,7 +860,10 @@ def close(eid, note, tell):
     hit = [e for e in items if e["id"] == eid]
     if not hit:
         sys.exit(f"no open errand {eid} (errands lists them)")
-    close_one(hit[0], ms, note, tell)
+    try:
+        close_one(hit[0], ms, note, tell)
+    except (RuntimeError, OSError, subprocess.SubprocessError) as x:
+        sys.exit(f"errand {eid} not closed: {ms[hit[0]['_m']][0]} can't be reached ({x})")
 
 
 def close_one(e, ms, note, tell, quiet=False, how=None):
@@ -864,9 +876,12 @@ def close_one(e, ms, note, tell, quiet=False, how=None):
     if relayed(m, ms):
         relay_op(m, {"op": "rm", "path": rel})
     elif m:
-        subprocess.run(SSH + [ms[m][1], "rm -f " + shlex.quote(rel)], capture_output=True, timeout=15, stdin=subprocess.DEVNULL)
+        r = subprocess.run(SSH + [ms[m][1], "rm -f " + shlex.quote(rel)], capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
+        if r.returncode:   # still open there: never said to be closed
+            raise RuntimeError(r.stderr.strip() or f"ssh exit {r.returncode}")
     else:
-        os.remove(os.path.join(DIR, eid + ".json"))
+        with contextlib.suppress(FileNotFoundError):   # its check closed it first: the note still goes to its agent
+            os.remove(os.path.join(DIR, eid + ".json"))
     if tell and e.get("tab") and not m:   # done: the human has looked, so the tab's 👉 goes
         import tabs
         with contextlib.suppress(Exception, SystemExit):

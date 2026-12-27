@@ -202,8 +202,8 @@ def write_durable(path, text):
 DRAFT = os.path.join(STATE_ROOT, "decide", "typing.txt")   # in decide/: a sandbox allows writes per folder
 
 
-def prompt(scr, label):
-    """A line typed at the bottom; Esc returns "". What is typed is kept in DRAFT as it is typed, so a crash (a pane
+def prompt(scr, label, esc=""):
+    """A line typed at the bottom; Esc returns esc. What is typed is kept in DRAFT as it is typed, so a crash (a pane
     killed, the screen's own bug) loses none of it: the next prompt starts from it, marked recovered."""
     curses.curs_set(1)
     s = ""
@@ -224,7 +224,7 @@ def prompt(scr, label):
         if c == "enter":
             break
         if c == "esc":
-            s = ""
+            s = None
             break
         if c == "backspace":
             s = s[:-1]
@@ -233,7 +233,7 @@ def prompt(scr, label):
     curses.curs_set(0)
     with contextlib.suppress(OSError):
         os.remove(DRAFT)
-    return s.strip()
+    return esc if s is None else s.strip()
 
 
 def wrap(text, w, attr=0, ind="", hang=None):
@@ -944,7 +944,7 @@ READ_FILES = ("import glob, json, os; d = os.path.join(os.environ.get('XDG_STATE
 
 
 def decide_files(m, ms):
-    """The question files on machine m (here, over ssh, or its relay snapshot)."""
+    """The question files on machine m (here, over ssh, or its relay snapshot); None when it can't be reached."""
     if relayed(m, ms):
         return relay_bundle(m).get("decide", [])
     if not m:
@@ -959,9 +959,9 @@ def decide_files(m, ms):
     try:
         r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", ms[m][1], "python3 -c " + shlex.quote(READ_FILES)],
                            capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
-        return json.loads(r.stdout) if r.returncode == 0 else []
+        return json.loads(r.stdout) if r.returncode == 0 else None
     except (OSError, ValueError, subprocess.TimeoutExpired):
-        return []
+        return None
 
 
 # an answer claims its card by renaming it first, so decide_send and `decide expire` never both answer one, and a late
@@ -1007,12 +1007,18 @@ def agents_on(m, ms, via=None):
     return out
 
 
+LAST = {}   # machine: its cards at the last poll that reached it
+
+
 def gather(m, ms, asked):
     """[(agent, file or None, note)] on machine m: each live agent's question file (a selector's only while it is
     blocked on it); a blocked agent with none ("open the pane"); an agent that asked in prose, prompted once (per
-    stop) to restate its question as a file."""
-    ags, files = agents_on(m, ms), {d.get("agent", {}).get("pane"): d for d in decide_files(m, ms)}
-    out = []
+    stop) to restate its question as a file. A machine that misses a poll (a loaded link) keeps its cards: one vanished
+    while it was being answered, as withdrawn."""
+    ags, files = agents_on(m, ms), decide_files(m, ms)
+    if files is None:
+        return LAST.get(m, [])
+    files, out = {d.get("agent", {}).get("pane"): d for d in files}, []
     for a in ags:
         d, st, p = files.get(a["pane_id"]), a.get("agent_status"), a["pane_id"]
         if d and later(d):   # not yet: it asked properly, so no prose nudge either
@@ -1030,6 +1036,10 @@ def gather(m, ms, asked):
                 except (RuntimeError, OSError, subprocess.TimeoutExpired):
                     continue
             out.append((a, None, "asked in prose: asked to restate it for decide, waiting"))
+    listed = {a.get("via") for a in ags}   # a connector that lists nobody now, its card's file still there: a missed poll
+    out += [c for c in LAST.get(m, []) if c[1] and c[0].get("via") not in listed
+            and (files.get(c[0]["pane_id"]) or {}).get("id") == c[1].get("id")]
+    LAST[m] = out
     return out
 
 
@@ -1096,7 +1106,10 @@ def decide_send(a, d, answers, ms):
     """Back to the agent: by its selector while it is still blocked on this file's AskUserQuestion, else as a prompt.
     The agent and its file are read again first; a file that changed or went is not answered. A message."""
     m, p = a["machine"], a["pane_id"]
-    now = {x.get("agent", {}).get("pane"): x for x in decide_files(m, ms)}.get(p)
+    files = decide_files(m, ms)
+    if files is None:
+        return f"{ms[m][0]} can't be reached now: not sent"
+    now = {x.get("agent", {}).get("pane"): x for x in files}.get(p)
     if not now or now.get("id") != d.get("id"):
         return "its question changed or went since: not sent"
     cur = next((x for x in agents_on(m, ms, a["via"]) if x["pane_id"] == p), None)
@@ -1189,8 +1202,8 @@ def decide_ui(scr, ms, back=0, only=None):
             try:
                 res = decide_pending(ms, asked)
             except Exception as e:   # the screen must not wait on a poller that died
-                res = []
                 with lock:
+                    res = list(S["cards"])   # unknown, not withdrawn
                     log.append(f"poll failed: {e}")
             now = time.time()
             with lock:
@@ -1219,6 +1232,11 @@ def decide_ui(scr, ms, back=0, only=None):
         except (RuntimeError, OSError, subprocess.SubprocessError) as e:
             r = f"not sent ({e})"
         with lock:
+            if r.startswith("not sent (") or r.endswith(": not sent"):   # what was typed is kept, and the card, if still open, comes round
+                r += "; you said: " + "; ".join(answer_text(d, answers))
+                if not prev:
+                    partial[ident(a, d, "")] = answers
+                    reopen.add(ident(a, d, ""))
             log.append(f"{who_of(a)}: {r}")
             S["sending"] -= 1
             S["quiet"] = time.time()
