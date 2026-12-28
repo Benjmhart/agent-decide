@@ -47,6 +47,10 @@ decide takes it, logs it, and prompts you `[decide] No answer by ...: your defau
 `"suggestion"` for an open one). Never for money, publishing, security or taste: those wait for them (the category is
 checked).
 
+**Proof of an answer** is the `[decide]` prompt in the asking session: record what matters to others in your repo's own
+decision record. decide's `history.jsonl` is on the machine they answered from and keeps only the newest 50, so a line
+missing on yours proves nothing.
+
 **Never only in your chat.** A turn that ends asking them something with no card filed is held (decide's Stop hook)
 until you file it with `decide ask`, or say in one line that it was no question. Work you park while waiting on them
 stays visible the same way: a decide card or an errand, never only your scrollback.
