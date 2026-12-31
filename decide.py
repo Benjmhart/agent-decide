@@ -636,7 +636,8 @@ def decide_ask(text):
                "arrives as a prompt. If they answer in the chat, or the question no longer matters, run `decide done`.")
     if lost:   # one card per pane: what the old one asked and this one doesn't is gone unless the agent asks it again
         msg += ("\nIt is REPLACING your earlier card, whose questions this one leaves out:\n" + "".join(f"  - {q}\n" for q in lost)
-                + "If they are still open, ask again with them and these on one card.")
+                + "If they are still open, ask again with them and these on one card, word for word: the "
+                "user may have answered some already, and decide keeps an answer only for the same question.")
     return msg
 
 
@@ -1194,11 +1195,13 @@ def decide_ui(scr, ms, back=0, only=None):
     asked, log, seen = set(), [], set()
     # opened with o: the card comes round again after the others, still unanswered (not gone from the run)
     reopen = set()
-    # a card left partway (o, Tab) keeps the answers already given and resumes at the next question
-    partial = {}
+    # {(machine, pane): {question: answer}}: what was answered on a card not sent yet, so it survives the card being left
+    # (o, Tab, s), a send that failed, and its agent filing a newer card (another id) that asks the same again
+    kept = {}
     lock, S = threading.Lock(), {"cards": [], "restating": {}, "polls": 0, "sending": 0, "quiet": time.time(), "run": True,
                                  "grill": set()}   # whose grill round was answered: their next rounds are waited for
     ident = lambda a, d, note: (a["machine"], a["pane_id"], d and d.get("id"), note)
+    qkey = lambda q: json.dumps({k: v for k, v in q.items() if k != "header"}, sort_keys=True)   # Q1 may be Q3 on the next card
     who_of = lambda a: f"{a['workspace']} on {a['host']}"
     PROSE = "asked in prose"
 
@@ -1240,8 +1243,10 @@ def decide_ui(scr, ms, back=0, only=None):
             if r.startswith("not sent (") or r.endswith(": not sent"):   # what was typed is kept, and the card, if still open, comes round
                 r += "; you said: " + "; ".join(answer_text(d, answers))
                 if not prev:
-                    partial[ident(a, d, "")] = answers
                     reopen.add(ident(a, d, ""))
+            elif not prev:   # it went: asked again later, it is a new question
+                for q in d["questions"]:
+                    kept.get((a["machine"], a["pane_id"]), {}).pop(qkey(q), None)
             log.append(f"{who_of(a)}: {r}")
             S["sending"] -= 1
             S["quiet"] = time.time()
@@ -1462,17 +1467,27 @@ def decide_ui(scr, ms, back=0, only=None):
             if d.get("context"):
                 head.append((d["context"], 0))
             qs = d["questions"]
-            answers = [] if prev else partial.pop(ident(a, d, note), [])[:len(qs) - 1]
-            i = len(answers)
-            if answers:
-                head.append((f"↺ {i} of {len(qs)} answered earlier, kept (p goes back to them).", curses.A_BOLD))
+            mine = {} if prev else kept.setdefault((a["machine"], a["pane_id"]), {})
+            had = dict(mine)   # offered again on a question gone back to
+            auto = [k for k in map(qkey, qs) if k in had]
+            if len(auto) == len(qs):   # all of them: the last is shown, so nothing goes without a look
+                auto.pop()
+            answers, i = [], 0
+            if auto:
+                head.append(("↺ Answered before, kept (p goes back to them): " + "; ".join(
+                    answer_text({"questions": [q]}, [had[qkey(q)]])[0] for q in qs if qkey(q) in auto), curses.A_BOLD))
             while i < len(qs):
                 q = qs[i]
+                if qkey(q) in auto:
+                    auto.remove(qkey(q))
+                    answers.append(had[qkey(q)])
+                    i += 1
+                    continue
                 multi = bool(q.get("multiSelect"))
                 opts = sorted(enumerate(q.get("options") or [], 1), key=lambda x: not x[1].get("recommended"))
                 items = [("opt", x) for x in opts]
                 if q.get("recommend"):   # a grill question: yes, or their own words (often a partial pick: "a, with b")
-                    left = sum(bool(x.get("recommend")) for x in qs[i:])
+                    left = sum(bool(x.get("recommend")) and qkey(x) not in auto for x in qs[i:])
                     items += [("yes", f"✔ Yes: {q['recommend']}"), ("type", "✎ Answer in your own words"),
                               ("long", "✎ Answer in your editor")]
                     if left > 1:
@@ -1485,6 +1500,8 @@ def decide_ui(scr, ms, back=0, only=None):
                     items.append(("done", "✔ Done: send the ticked ones"))
                 if not q.get("answer") and not q.get("recommend") and (prev or not (multi and d.get("source") == "selector")):  # a typed answer to an open multi-select needs the pane
                     items.append(("type", "✎ Type an answer"))
+                if qkey(q) in had:
+                    items.insert(0, ("again", "✔ As before: " + answer_text({"questions": [q]}, [had[qkey(q)]])[0]))
                 if d.get("link"):
                     items.append(("link", f"🌐 Open the page, marked (l): {d['link']['url']}" +
                                   (f" in {d['link']['browser']}" if d["link"].get("browser") else "")))
@@ -1515,23 +1532,26 @@ def decide_ui(scr, ms, back=0, only=None):
                     return log
                 if r[0] == "yesall":
                     while i < len(qs) and qs[i].get("recommend"):
-                        answers.append(("yes", None))
+                        answers.append(had[qkey(qs[i])] if qkey(qs[i]) in auto else ("yes", None))   # a kept answer stays
+                        if not prev:
+                            mine[qkey(qs[i])] = answers[-1]
                         i += 1
                     continue
                 if r[0] in ("type", "long"):
                     text = write_long(scr, q) if r[0] == "long" else prompt(scr, "Your answer: ")
                     r = ("typed", text) if text else ("skip", None)
+                if r[0] == "again":
+                    r = had[qkey(q)]
                 if r[0] == "browse":   # this card stays in the queue, unanswered; the chosen one comes next
                     cur = None if prev else ident(a, d, note)
                     seen.discard(cur)
-                    if cur:
-                        partial[cur] = answers
                     front, pos, answers = pick_card(cur), 0, None
                     seen.discard(front)
                     break
                 if r[0] == "back" and i:   # the card's previous question
-                    answers.pop()
                     i -= 1
+                    had[qkey(qs[i])] = answers.pop()
+                    mine.pop(qkey(qs[i]), None)
                     continue
                 if r[0] == "back":
                     if not prev:
@@ -1543,17 +1563,26 @@ def decide_ui(scr, ms, back=0, only=None):
                     said = jump(a["machine"], a["pane_id"], a["via"]) if r[0] == "open" else ""
                     if r[0] == "open" and not prev:
                         reopen.add(ident(a, d, note))
-                        partial[ident(a, d, note)] = answers
                     if prev:
                         pos -= 1 if r[0] == "skip" else 0
+                    elif r[0] == "gone":   # withdrawn, or its agent filed a newer card (one per pane): that one is next
+                        with lock:
+                            new = next((c for c in S["cards"] if c[1] and (c[0]["machine"], c[0]["pane_id"]) == (a["machine"], a["pane_id"])), None)
+                        front = ident(*new) if new else front
+                        again = {qkey(x) for x in new[1]["questions"]} if new else ()
+                        lost = [t for t, x in zip(answer_text(d, answers), qs) if qkey(x) not in again]
+                        log.append(f"{who}: " + ("replaced by its newer card, shown next" if new else "question withdrawn")
+                                   + ("; not asked any more, so not sent: " + "; ".join(lost) if lost else ""))
                     else:
-                        log.append(f"{who}: " + {"open": "opened (it comes round again)", "skip": "skipped", "gone": "question withdrawn"}[r[0]]
+                        log.append(f"{who}: " + {"open": "opened (it comes round again)", "skip": "skipped"}[r[0]]
                                    + (f" ({said})" if said else ""))
                         if r[0] == "skip":
                             runs.append({"skip": ident(a, d, note), "agent": a, "card": d, "at_time": time.time()})
                     answers = None
                     break
                 answers.append(("pick", r[1][0]) if r[0] == "opt" else r)
+                if not prev:
+                    mine[qkey(q)] = answers[-1]
                 i += 1
             if answers:
                 with lock:

@@ -1112,6 +1112,41 @@ if d.curses:
     log = d.decide_ui(Slow(["enter", "enter"] + [""] * 20 + ["q"]), {"": ("h", None)})
     d.decide_pending, d.decide_send = old
     assert len(sent) == 2 and "you said: h: x" in log[0], (sent, log)
+    # its agent files a newer card while one is half answered (or typed on): what was said to a question it asks again,
+    # word for word, is kept wherever it now stands; a reworded one is asked again, one it dropped is named in the log
+    def _replaced(keys, first, then):   # SWAP: the newer card is filed; a number: a pause, for the polls to see it
+        sent, box, old = [], {"card": first}, (d.decide_pending, d.decide_send)
+        class Swap(Slow):
+            def get_wch(s):
+                if s.keys and s.keys[0] == "SWAP":
+                    s.keys.pop(0); box["card"] = then
+                if s.keys and isinstance(s.keys[0], int):
+                    time.sleep(s.keys.pop(0))
+                return Slow.get_wch(s)
+        def send(a, c, answers, ms):
+            if c["id"] != box["card"][1]["id"]: return "its question changed or went since: not sent"
+            sent.append(d.answer_text(c, answers)); box["card"] = None
+            return "sent"
+        d.decide_pending, d.decide_send = (lambda ms, asked: [box["card"]] if box["card"] else []), send
+        try:
+            return sent, d.decide_ui(Swap(keys), {"": ("h", None)})
+        finally:
+            d.decide_pending, d.decide_send = old
+    _q = lambda h, text: {"header": h, "question": text, "answer": "short"}
+    _c = lambda cid, *qs: (card("R")[0], {"id": cid, "task": {"id": "t"}, "context": "c", "questions": list(qs)}, "")
+    _one, _two, _new = _q("Q1", "Name?"), _q("Q2", "Colour?"), _q("Q1", "Size?")
+    sent, log = _replaced(["enter", "a", "\n", "", "SWAP", 7, "", "enter", "n", "\n", "enter", "b", "\n"], _c("r1", _one, _two),
+                          _c("r2", _new, dict(_one, header="Q2"), dict(_two, header="Q3")))
+    assert sent == [["Q1: n", "Q2: a", "Q3: b"]] and "newer card" in log[0], (sent, log)
+    sent, log = _replaced(["enter", "a", "\n", "", "SWAP", 7, "", "enter", "z", "\n"], _c("r1", _one, _two), _c("r2", _q("Q1", "Full name?")))
+    assert sent == [["Q1: z"]] and "Q1: a" in log[0], (sent, log)
+    # yes to all on the newer card leaves an answer in their own words as it was
+    _g = lambda n: {"header": f"Q{n}", "question": f"Question {n}?", "recommend": f"pick {n}"}
+    sent, log = _replaced(["down", "enter", "a", "\n", "", "SWAP", 7, "", "Y"], _c("r1", _g(1), _g(2)), _c("r2", _g(3), _g(1), _g(2)))
+    assert sent == [["Q3: yes (your recommendation: pick 3)", "Q1: a", "Q2: yes (your recommendation: pick 2)"]], (sent, log)
+    # the last answer typed while the card was replaced: it can't go, and is offered again as it was typed
+    sent, log = _replaced(["enter", "SWAP", "a", "\n", "", 7, "", "enter"], _c("r1", _one), _c("r2", dict(_one, header="Q7")))
+    assert sent == [["Q7: a"]], (sent, log)
     # a card taller than the pane (31 rows): its options and key hints stay on screen, its context scrolls
     class Short(Slow):
         def getmaxyx(s): return (31, 80)

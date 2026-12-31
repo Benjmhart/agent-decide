@@ -40,7 +40,8 @@ decide reads no screen and runs no model. It shows only question files the agent
   is open instead: `"answer": "short"` is typed on the card, `"long"` opens your editor (`$VISUAL`/`$EDITOR`). A file missing any of these is refused with the reason, so you can
   answer from the card alone. It stays until decide sends the answer (a `/loop` wakeup or any other prompt leaves
   it). The agent withdraws it with `decide done` (you answered in its chat, or it no longer matters); a new `decide
-  ask` replaces it.
+  ask` replaces it. Replaced while you were partway through, the newer card comes next and keeps what you answered to
+  each question it asks again in the same words.
 - **Claude Code's AskUserQuestion**: with `decide hooks` installed, the question tool's own questions are written too,
   without task or context.
 - **A question asked in prose**: while decide is open, an agent that ended its turn asking you something
