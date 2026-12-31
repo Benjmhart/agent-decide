@@ -154,7 +154,32 @@ def gather():
             off.append(ms[m][0]); continue
         items += [dict(e, _m=m) for e in got["errands"]]
         items += [script_item(m, ms, s, w, f, *v[:1]) for s, w, f, *v in got["scripts"]]
-    return ms, items, off
+    return ms, once(items), off
+
+
+def names(e, s):
+    """Whether errand e, at the script's machine, names the waiting script s: its file name, or `ops NAME`'s without .sh
+    (only a NAME with a hyphen, as GONE)."""
+    stem = os.path.basename(s["script"])[:-3]
+    return e["at"] == s["at"] and bool(re.search(
+        r"(?<![\w.-])" + re.escape(stem) + (r"(\.sh)?(?![\w-]|\.\w)" if "-" in stem else r"\.sh\b"), e.get("what", "")))
+
+
+def once(items):
+    """items without the waiting scripts an errand on the list now names: one step, one row. Once that errand is closed,
+    a script that still has no .log (it never ran) is listed again, and says so."""
+    shown = [e for e in now_and_later(items)[0] if e["id"]]
+    past, out = [h for h in history("errands") if h["errand"].get("id")], []
+    for e in items:
+        if not e["id"]:
+            if any(names(x, e) for x in shown):
+                continue
+            h = next((h for h in reversed(past) if names(h["errand"], e)), None)
+            if h:
+                e["why"] += (f" (errand {h['errand']['id']}, which names it, was closed: {h['closed']}; the script has no .log, "
+                             "so it hasn't run. w: won't run, x: no longer needed)")
+        out.append(e)
+    return out
 
 
 def script_item(m, ms, s, why, ops_from, via="herdr"):
@@ -183,7 +208,7 @@ def who(e):
     if a.get("repo") == "script":
         return (f"the agent in {a['pane']} on {a['machine']} (its script)" if a.get("pane")
                 else "a script with no OPS_FROM line: your note goes only into its .log")
-    return f"the {a.get('repo')} agent on {a.get('machine')}"
+    return f"the {a.get('repo')} agent on {a.get('machine')}" + ("" if a.get("pane") else " (no pane known: it isn't told)")
 
 
 def due(e):
@@ -688,6 +713,9 @@ def file_errand(at, what, why="", eid=None, added=None, **extra):
     e = {"id": eid or os.urandom(2).hex(), "at": at, "what": what, "why": why,
          "added": added or time.strftime("%Y-%m-%dT%H:%M:%S%z"),
          "agent": dict(zip(("via", "pane"), whoami()), repo=git_repo(os.getcwd()), machine=HOST), **extra}
+    if not e["agent"].get("pane"):   # filed over ssh, from cron: the person's answer would reach nobody
+        print(f"errands: WARNING: no agent pane found here, so nobody is told when errand {e['id']} is done. File it from "
+              "your own pane, on the machine you run on (--at names theirs), or check `errands list` yourself", file=sys.stderr)
     os.makedirs(DIR, exist_ok=True)
     write_durable(os.path.join(DIR, e["id"] + ".json"), json.dumps(e, ensure_ascii=False, indent=1))
     return e
@@ -897,7 +925,7 @@ def close_one(e, ms, note, tell, quiet=False, how=None):
         except Exception as x:  # the pane is gone, or its connector is down: the errand is closed anyway
             print_(f"done {eid}; could not tell its agent ({x})")
     else:
-        print_(f"{'done' if tell else 'dropped'} {eid}")
+        print_(f"done {eid}; nobody to tell (filed from no agent's pane)" if tell else f"dropped {eid}")
     return "; ".join(out)
 
 

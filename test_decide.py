@@ -270,6 +270,11 @@ try:
     assert r == "0.15 AC7: Hold: sent as a changed answer", r
     assert got[0][:3] == ("", "w1:p2", "herdr") and "(story 0.15)" in got[0][3] and "They had said: 0.15 AC7: Merge. Now:\n0.15 AC7: Hold" in got[0][3], got
     assert d.history("decide")[-1]["said"] == ["0.15 AC7: Hold"]
+    # the same answer again is no change, and no second line in the history
+    n = len(d.history("decide"))
+    r = d.decide_resend(dict(h, said=["0.15 AC7: Hold"]), [("pick", 2)], {})
+    assert r == "0.15 AC7: Hold: sent again, unchanged" and "same answer again" in got[1][3] and "changes" not in got[1][3], (r, got)
+    assert len(d.history("decide")) == n
 finally:
     d.submit = _sub
 
@@ -335,6 +340,35 @@ try:
     assert "password I don't have" in open(os.path.join(SD, "h.log")).read() and not sent
     os.remove(os.path.join(SD, "h.log"))
     assert e.script_done(h, _M, "", "dropped") == "off the list" and open(os.path.join(SD, "h.log")).read().startswith("DROPPED")
+    # one step, one row: a waiting script an errand on the list names is not listed beside it; it comes back, saying
+    # why, when that errand is closed and the script never ran (no .log)
+    open(os.path.join(SD, "desk-cold-start.sh"), "w").write("#!/bin/sh\n# NEEDS-HUMAN: sudo\n")
+    _rows = lambda: [x for x in e.gather()[1] if x.get("script", "").endswith("desk-cold-start.sh")]
+    assert len(_rows()) == 1 and _rows()[0]["why"] == "sudo"
+    with contextlib.redirect_stdout(io.StringIO()):
+        for at, what, n in ((d.HOST, "run `ops desk-cold-start`", 0), (d.HOST, "run $OPS/desk-cold-start.sh.", 0), ("laptop", "run `ops desk-cold-start`", 1),
+                            (d.HOST, "run desk-cold-start-2.sh", 1), (d.HOST, "read desk-cold-start.log", 1)):
+            x = e.file_errand(at, what, "t")
+            assert len(_rows()) == n, (at, what, _rows())
+            os.remove(os.path.join(e.DIR, x["id"] + ".json"))
+        x = e.file_errand(d.HOST, "run `ops desk-cold-start`", "t", **{"from": "2099-01-01T00:00:00+0000"})
+        assert len(_rows()) == 1, "an errand not shown yet hides nothing"
+        os.remove(os.path.join(e.DIR, x["id"] + ".json"))
+        x = e.file_errand(d.HOST, "run `ops desk-cold-start`", "t")
+    e.close_one(dict(x, _m=""), {"": (d.HOST, None)}, "", False, quiet=True)
+    assert f"errand {x['id']}, which names it, was closed: dropped" in _rows()[0]["why"] and "hasn't run" in _rows()[0]["why"], _rows()
+    open(os.path.join(SD, "desk-cold-start.log"), "w").write("ok"); assert not _rows()
+    os.remove(e.os.path.join(d.STATE_ROOT, "errands", "history.jsonl"))   # the history test below counts closes
+    # filed where no agent's pane is found: said when filed, on the card and when closed
+    _w, e.whoami = e.whoami, lambda: (None, None)
+    try:
+        with contextlib.redirect_stderr(io.StringIO()) as o:
+            x = e.file_errand("laptop", "sign in", "t")
+        assert "WARNING" in o.getvalue() and "isn't told" in e.who(x)
+        assert "nobody to tell" in e.close_one(dict(x, _m=""), {"": (d.HOST, None)}, "", True, quiet=True)
+        os.remove(e.os.path.join(d.STATE_ROOT, "errands", "history.jsonl"))
+    finally:
+        e.whoami = _w
     sf = dict(script="~/x.sh", at="laptop")
     assert e.MESSAGE_S.format(**sf, note="it asked for a password") == "[ops] The user, on your script ~/x.sh at laptop: it asked for a password"
     assert "delete it" in e.STALE_S.format(**sf, note="") and "NEEDS-HUMAN" in e.UNCLEAR_S.format(**sf, note="")
@@ -660,7 +694,7 @@ try:
     out = run("list"); assert "  2. 👉 " in out and "👉 sign in, then tell me" in out, out
     ej = [json.load(open(os.path.join(e.DIR, f))) for f in [f for f in os.listdir(e.DIR) if f.endswith(".json")]]
     assert len(ej) == 1 and ej[0]["at"] == d.HOST and ej[0]["why"] == "story 1 needs the token", ej
-    assert ej[0]["tab"]["browser"] == "work" and ej[0]["tab"]["id"] == new and "Look at the tab 'https://example.com/a?b=1&c=2' in work" in ej[0]["what"]
+    assert ej[0]["tab"]["browser"] == "work" and ej[0]["tab"]["id"] == new and ej[0]["what"] == "sign in, then tell me (tab 'https://example.com/a?b=1&c=2' in work)"
     with contextlib.redirect_stdout(io.StringIO()) as o_:
         e.show()
     assert "Tab: 'https://example.com/a?b=1&c=2' in work" in o_.getvalue(), o_.getvalue()

@@ -152,7 +152,8 @@ exec > "${0%.sh}.log" 2>&1   # when it runs, a .log beside it takes it off the l
 ...
 ```
 
-It is listed while it has a `# NEEDS-HUMAN:` line and no `.log` beside it. A script
+It is listed while it has a `# NEEDS-HUMAN:` line and no `.log` beside it, unless an errand on
+the list names it (one step, one row); if that errand is closed and the script never ran, it is listed again and says so. A script
 you won't run: **won't run** (`w`) writes its `.log` as skipped (with your reason, if you give one),
 which takes it off the list, and tells the agent named in its `OPS_FROM=` line. One you ran where its log didn't
 land (another shell, another machine): **ran it** (`d`) does the same with a log that says you ran it, and how it

@@ -48,7 +48,7 @@ decide takes it, logs it, and prompts you `[decide] No answer by ...: your defau
 checked).
 
 **Proof of an answer** is the `[decide]` prompt in the asking session: record what matters to others in your repo's own
-decision record. decide's `history.jsonl` is on the machine they answered from and keeps only the newest 50, so a line
+decision record. decide's `history.jsonl` is on the machine they answered from and keeps only the newest 200, so a line
 missing on yours proves nothing.
 
 **Never only in your chat.** A turn that ends asking them something with no card filed is held (decide's Stop hook)
@@ -114,7 +114,8 @@ what. They clear the whole list in one pass, so each card must stand alone and c
 Can you do it yourself (a browser you may drive, a script)? Do it, and file nothing, or only the part that is theirs.
 A script they must run (sudo, a password, a key to touch) goes in the scripts folder (`$ERRANDS_SCRIPTS`, else `$OPS`,
 else `~/.local/state/ops`) with a `# NEEDS-HUMAN: why` line and `OPS_FROM=<machine>:<your pane>`; it is listed until
-its `.log` appears. The checks are English heuristics; `ERRANDS_STRICT=0` makes them warnings when one misfires.
+its `.log` appears, and only once: an errand on the list that names the script takes its place. File from your own
+pane, on the machine you run on (`--at` names theirs): filed over ssh, nobody is told it was done. The checks are English heuristics; `ERRANDS_STRICT=0` makes them warnings when one misfires.
 
 ## On a web page: you steer, they sign in and approve
 

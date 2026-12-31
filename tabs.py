@@ -717,7 +717,7 @@ def main(a):
             return print(f"claimed '{p['title']}' in {b} [{p['id'][:8]}]")
         e = owned(st, b, p)
         if cmd == "look":
-            what = f"Look at the tab '{p['title'] or p['url']}' in {b}: {a[2]}"
+            what = f"{a[2]} (tab '{p['title'] or p['url']}' in {b})"   # the ask first: titles look alike
             why = why or " ".join(x for x in (e.get("task"), e.get("purpose") and f"({e['purpose']})") if x)
             if not why:
                 errands.refuse('tabs look: --why TEXT is required (the tab has no --task): why the task exists, '

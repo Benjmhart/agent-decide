@@ -533,7 +533,7 @@ def from_time(text):
     return (t if t.tzinfo else t.astimezone()).strftime("%Y-%m-%dT%H:%M:%S%z")
 
 
-HISTORY_KEEP = 50
+HISTORY_KEEP = 200
 
 
 def remember(name, entry):
@@ -1149,9 +1149,14 @@ def decide_send(a, d, answers, ms):
 
 def decide_resend(h, answers, ms):
     """A new answer to a question answered before (h, from the history): always a prompt, the earlier answer named, so
-    the agent can undo what it did on it. A message."""
+    the agent can undo what it did on it. The same answer again is said to be that, never a change. A message."""
     a, d = h["agent"], h["card"]
     said, tid = answer_text(d, answers), (d.get("task") or {}).get("id")
+    if said == h["said"]:   # kept once already: no second line in the history
+        submit(a["machine"], a["pane_id"], via=a["via"], ms=ms, text=(
+            "[decide] The user gives the same answer again to your earlier question" + (f" ({tid})" if tid else "") + ":\n"
+            + "\n".join(said) + "\nNothing changed: if you already acted on it, there is nothing to do."))
+        return "; ".join(said) + ": sent again, unchanged"
     submit(a["machine"], a["pane_id"], via=a["via"], ms=ms, text=(
         "[decide] The user changes their answer to your earlier question" + (f" ({tid})" if tid else "") + ". They had said: "
         + "; ".join(h["said"]) + ". Now:\n" + "\n".join(said)
